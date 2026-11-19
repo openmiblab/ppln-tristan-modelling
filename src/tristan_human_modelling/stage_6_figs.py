@@ -13,8 +13,50 @@ def run(build, logfile):
     dir_output = os.path.join(build, 'human_modelling', 'stage_6_figs')
     dir_results = os.path.join(build, 'human_modelling', 'stage_3_concatenate')
 
+    rat_csv = os.path.join(build, 'human_modelling', 'stage_1_modelfit', 'rats', 'six_drugs_results.csv')
+    figs.plot_six_drugs_effects(rat_csv, dir_output, 'six_drugs_effect.png')
+    figs.plot_six_drugs_traffic_light(rat_csv, dir_output, 'six_drugs_traffic_light.png')
+
+    human_csv = os.path.join(dir_results, 'scans_2', 'all_results_vals_wide.csv')
+    figs.plot_traffic_light_humans_rats(human_csv, rat_csv, dir_output, 'traffic_light.png')
+    figs.plot_traffic_light_humans_rats_short(human_csv, rat_csv, dir_output, 'traffic_light_reduced.png')
+
+    figs.k_before_after_lineplot(human_csv, dir_output, 'volunteers_before_vs_after_lineplots.png')
+    figs.k_effects_boxplot_3studies(human_csv, dir_output, 'volunteers_uptake_vs_excretion_effects.png')
+    figs.volunteers_reference_effects_boxplot(human_csv, dir_output, 'volunteers_reference_effects.png')
+    figs.bilirubin_vs_model_scatter(human_csv, dir_output, 'volunteers_reference_effects_scatter.png')
+    figs.uptake_vs_excretion_scatter(human_csv, dir_output, 'volunteers_uptake_vs_excretion_effects_scatter.png')
+    figs.plot_three_drugs_traffic_light(human_csv, dir_output, 'three_drugs_traffic_light.png')
+
+    return
+
+
+    # Patient effect size in blood and urine markers
+    png_file = os.path.join(dir_output, 'patients_reference_effects.png')
+    figs.patients_reference_effects(png_file)
+
+    png_file = os.path.join(dir_output, 'scans_2', 'single_patient_values.png')
+    figs.lineplot_variable_pairs(csv_file, png_file)
+
+    png_file = os.path.join(dir_output, 'scans_2', 'single_patient_values_control.png')
+    figs.lineplot_variable_pairs_controlref(csv_file, png_file)
+
+
     for scans in [[1], [1,2]]:
         dir_scans = f"scans_{len(scans)}"
+
+        csv_file = os.path.join(dir_results, dir_scans, 'all_results_vals_wide.csv') 
+
+        png_file = os.path.join(dir_output, dir_scans, 'patients_baseline.png')
+        figs.patients_vs_controls_baseline(csv_file, png_file)
+
+        png_file = os.path.join(dir_output, dir_scans, 'patients_rifampicin_effect.png')
+        figs.patients_vs_controls_rifampicin_effect(csv_file, png_file)
+
+        if len(scans) == 2:
+            png_file = os.path.join(dir_output, dir_scans, 'patients_rifampicin_recovery.png')
+            figs.patients_vs_controls_rifampicin_recovery(csv_file, png_file)
+
         for study in ['healthy_rifampicin', 'healthy_ciclosporin', 'healthy_metformin', 'patients_rifampicin']:
             file_data = dc.fetch(f"tristan_humans_{study}")
             file_output = os.path.join(dir_results, dir_scans, 'all_results')
@@ -22,6 +64,8 @@ def run(build, logfile):
             
             figs.effect_plot_combined(file_output, dir_figs, f"tristan_humans_{study}")
             figs.diurnal_k_combined(file_data, file_output, dir_figs, f"tristan_humans_{study}")
+
+
 
 
 if __name__ == '__main__':

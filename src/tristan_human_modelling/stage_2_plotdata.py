@@ -9,33 +9,30 @@ from miblab.pipe import run_stage
 
 import tristan_human_modelling.utils.models as models
 
-MODELS = {
-    1: models.plot_one_scan,
-    2: models.plot_two_scan,
-}
 
 PIPELINE = 'human_modelling'
-
 
 def run(build, logfile):
     dir_input = os.path.join(build, PIPELINE, 'stage_1_modelfit')
     dir_output = os.path.join(build, PIPELINE, 'stage_2_plotdata')
     for scans in [[1], [1,2]]:
-        dir_input_scans = os.path.join(dir_input, f"scans_{len(scans)}")
-        dir_output_scans = os.path.join(dir_output, f"scans_{len(scans)}")
-        data = dc.load_tristan_humans(scans=scans)
-        success = Parallel(n_jobs=-1)(delayed(plot_subject)(subj, data, dir_input_scans, dir_output_scans, logfile, scans) for subj in data.keys())
-        #success = [plot_subject(subj, data, dir_input_scans, dir_output_scans, logfile, scans) for subj in data.keys()]
+        for group in ['controls_scans', 'scans']:
+            dir_input_scans = os.path.join(dir_input, f"{group}_{len(scans)}")
+            dir_output_scans = os.path.join(dir_output, f"{group}_{len(scans)}")
+            visits=['control', 'drug'] if group=='scans' else ['control']
+            data = dc.load_tristan_humans(scans=scans, visits=visits)
+            success = Parallel(n_jobs=-1)(delayed(plot_subject)(subj, data, dir_input_scans, dir_output_scans, logfile, scans, group) for subj in data.keys())
+            # success = [plot_subject(subj, data, dir_input_scans, dir_output_scans, logfile, scans, group) for subj in data.keys()]
 
-        logging.info(f"--- {len(scans)} scans --- ")
-        success = [s for s in success if s is not None]
-        if success == []:
-            logging.info(f"Found all results on disk. Nothing else to do here.")
-        else:
-            logging.info(f"Successfully plotted {sum(success)} / {len(success)} cases.")
+            logging.info(f"--- {len(scans)} scans --- ")
+            success = [s for s in success if s is not None]
+            if success == []:
+                logging.info(f"Found all results on disk. Nothing else to do here.")
+            else:
+                logging.info(f"Successfully plotted {sum(success)} / {len(success)} cases.")
 
 
-def plot_subject(subj, data, dir_input, dir_output, logfile, scans):
+def plot_subject(subj, data, dir_input, dir_output, logfile, scans, group):
     # Re-initialize logging inside the child process
     logging.basicConfig(
         level=logging.INFO,
@@ -46,8 +43,21 @@ def plot_subject(subj, data, dir_input, dir_output, logfile, scans):
         ],
         force=True # Required to ensure the child process adopts this
     )
-
-    return MODELS[len(scans)](subj, data[subj], dir_input, dir_output) 
+    plot_func = {
+        (1, 'scans'): models.plot_one_scan,
+        (2, 'scans'): models.plot_two_scan,
+        (1, 'controls_scans'): models.plot_one_scan_controls,
+        (2, 'controls_scans'): models.plot_two_scan_controls,
+    }
+    return plot_func[len(scans), group](subj, data[subj], dir_input, dir_output)
+    # if len(scans)==1 and group == 'scans':
+    #     return models.plot_one_scan(subj, data[subj], dir_input, dir_output) 
+    # if len(scans)==1 and group == 'controls_scans':
+    #     return models.plot_one_scan_controls(subj, data[subj], dir_input, dir_output) 
+    # if len(scans)==2 and group == 'scans':
+    #     return models.plot_two_scan(subj, data[subj], dir_input, dir_output) 
+    # if len(scans)==2 and group == 'controls_scans':
+    #     return models.plot_two_scan_controls(subj, data[subj], dir_input, dir_output) 
 
 
 

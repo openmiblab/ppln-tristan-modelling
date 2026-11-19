@@ -1,8 +1,149 @@
 import os
 
 import miblab
+import dcmri as dc
 
 STUDIES = ['healthy_rifampicin', 'healthy_ciclosporin', 'healthy_metformin', 'patients_rifampicin']
+
+
+def volunteer_study(        
+        resultspath, 
+        outputpath,
+        title = 'Volunteer study',
+        subtitle = 'The TRISTAN project',
+        subject = 'Internal report'
+    ):
+
+    print('Creating report..')
+
+    doc = miblab.Report(
+        outputpath,
+        'volunteer_study',
+        title = title,
+        subtitle = subtitle,
+        subject = subject,
+    )
+
+    doc.chapter('Primary outcomes')
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_uptake_vs_excretion_effects.png')
+    caption = f"Drug effect size in human volunteers."
+    doc.figure(fig, caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_before_vs_after_lineplots.png')
+    caption = f"Drug effects in human volunteers"
+    doc.figure(fig, caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_reference_effects.png')
+    caption = f"Drug effects in human volunteers: comparison to LFTs"
+    doc.figure(fig, width='4in', caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_reference_effects_scatter.png')
+    caption = f"Bilirubin does not predict gadoxetate uptake or excretion"
+    doc.figure(fig, caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_uptake_vs_excretion_effects_scatter.png')
+    caption = f"Gadoxetate uptake does not predict gadoxetate excretion"
+    doc.figure(fig, width='3in', caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'traffic_light_reduced.png')
+    caption = f"Drug effects on rat livers do not predict drug effects on human livers. Inhibition of excretion is worse in humans than in rats, suggesting that preclinical toxicology could underestimate the risk of liver injury."
+    doc.figure(fig, caption=caption)
+
+
+
+    doc.build()
+
+
+def patient_study(        
+        resultspath, 
+        outputpath,
+        title = 'Rifampicin patient study',
+        subtitle = 'The TRISTAN project',
+        subject = 'Internal report'
+    ):
+
+    print('Creating report..')
+
+    doc = miblab.Report(
+        outputpath,
+        'patient_study',
+        title = title,
+        subtitle = subtitle,
+        subject = subject,
+    )
+
+    doc.chapter('Primary outcomes')
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'scans_2', 'single_patient_values_control.png')
+    caption = f"Measurements of uptake and excretion in patients vs controls"
+    doc.figure(fig, caption=caption)
+
+    file = os.path.join(resultspath, 'stage_5_tables', 'scans_2', 'patients_v_controls_summary.csv')
+    caption = f"Measurements in patients vs controls"
+    doc.table(file, caption=caption, align='l')
+
+    doc.chapter('Additional results')
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'scans_2', 'patients_baseline.png')
+    caption = f"Baseline function in patients and controls"
+    doc.figure(fig, width='6in', caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'scans_2', 'patients_rifampicin_effect.png')
+    caption = f"Rifampicin effect sizes in patients and controls"
+    doc.figure(fig, width='6in', caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'scans_2', 'patients_rifampicin_recovery.png')
+    caption = f"Functional recovery of uptake function after rifampicin between patients and controls"
+    doc.figure(fig, width='3in', caption=caption)
+
+    file = os.path.join(resultspath, 'stage_5_tables', 'scans_2', 'patients_v_controls.csv')
+    caption = f"Measurements of uptake and excretion in patients vs controls"
+    doc.table(file, caption=caption, align='l')
+
+
+    doc.chapter('Individual values')
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'scans_2', 'single_patient_values.png')
+    caption = f"Rifampicin effect on imaging markers of liver function."
+    doc.figure(fig, width='6in', caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'patients_reference_effects.png')
+    caption = f"Rifampicin effect on non-imaging markers for comparison."
+    doc.figure(fig, width='6in', caption=caption)
+
+
+    doc.chapter('Case reports')
+
+    plot_folder = os.path.join(resultspath, 'stage_2_plotdata', 'scans_2', 'Plots')
+    cov_folder = os.path.join(resultspath, 'stage_2_plotdata', 'scans_2', 'Cov')
+    studies_per_subj = dc.load_tristan_human_subjects()
+
+    study = 'patients_rifampicin'
+
+    for subj, subj_study in studies_per_subj.items():
+        if subj_study != f"tristan_humans_{study}":
+            continue
+
+        doc.section(subj, clearpage=True)
+
+        fig = os.path.join(plot_folder, f"{subj}.png")
+        caption = f"Volunteer {subj}"
+        doc.figure(fig, width='7in', caption=caption)
+
+        fig = os.path.join(plot_folder, f"{subj}_first_pass.png")
+        caption = f"Volunteer {subj} (first pass, first scan)"
+        doc.figure(fig, width='7in', caption=caption)
+
+        fig = os.path.join(plot_folder, f"{subj}_second_pass.png")
+        caption = f"Volunteer {subj} (first pass, second scan)"
+        doc.figure(fig, width='7in', caption=caption)
+
+        fig = os.path.join(cov_folder, f"{subj}.png")
+        caption = f"Volunteer {subj} (Covariance matrix)"
+        doc.figure(fig, width='3in', caption=caption)
+
+    doc.build()
 
 
 def two_scans(        
@@ -22,6 +163,38 @@ def two_scans(
         subtitle = subtitle,
         subject = subject,
     )
+
+    doc.chapter('Study summaries')
+
+    doc.section('Patient study')
+
+    doc.subsection('Main outcomes')
+
+    fig = os.path.join(resultspath, 'stage_5_tables', 'scans_2', 'patients_v_controls.csv')
+    caption = f"Measurements of uptake and excretion in patients vs controls"
+    doc.table(fig, caption=caption, align='l')
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'scans_2', 'patients_baseline.png')
+    caption = f"Chronic effect: baseline function in patients and controls"
+    doc.figure(fig, width='6in', caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'scans_2', 'patients_rifampicin_effect.png')
+    caption = f"Acute effect: rifampicin effect sizes in patients and controls"
+    doc.figure(fig, width='6in', caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'scans_2', 'patients_rifampicin_recovery.png')
+    caption = f"Post-acute effect: functional recovery of uptake function after rifampicin between patients and controls"
+    doc.figure(fig, width='3in', caption=caption)
+
+    doc.subsection('Individual values')
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'scans_2', 'single_patient_values.png')
+    caption = f"Rifampicin effect on imaging markers of liver function."
+    doc.figure(fig, width='6in', caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'patients_reference_effects.png')
+    caption = f"Rifampicin effect on non-imaging markers for comparison."
+    doc.figure(fig, width='6in', caption=caption)
 
     doc.chapter('Numerical outcomes')
 
@@ -66,14 +239,35 @@ def two_scans(
         caption = f"Effect of the study {study}"
         doc.figure(fig, width='7in', caption=caption)
 
-    doc.chapter('Kinetics and model fits')
+    doc.chapter('Case reports')
 
-    folder = os.path.join(resultspath, 'stage_2_plotdata', 'scans_2', 'Plots')
-    files = [f for f in os.listdir(folder)]
-    for f in files:
-        fig = os.path.join(folder, f)
-        caption = f"Volunteer {f}"
-        doc.figure(fig, width='7in', caption=caption)
+    plot_folder = os.path.join(resultspath, 'stage_2_plotdata', 'scans_2', 'Plots')
+    cov_folder = os.path.join(resultspath, 'stage_2_plotdata', 'scans_2', 'Cov')
+    studies_per_subj = dc.load_tristan_human_subjects()
+    for study in STUDIES:
+        doc.section(study, clearpage=True)
+
+        for subj, subj_study in studies_per_subj.items():
+            if subj_study != f"tristan_humans_{study}":
+                continue
+
+            doc.subsection(subj, clearpage=True)
+
+            fig = os.path.join(plot_folder, f"{subj}.png")
+            caption = f"Volunteer {subj}"
+            doc.figure(fig, width='7in', caption=caption)
+
+            fig = os.path.join(plot_folder, f"{subj}_first_pass.png")
+            caption = f"Volunteer {subj} (first pass, first scan)"
+            doc.figure(fig, width='7in', caption=caption)
+
+            fig = os.path.join(plot_folder, f"{subj}_second_pass.png")
+            caption = f"Volunteer {subj} (first pass, second scan)"
+            doc.figure(fig, width='7in', caption=caption)
+
+            fig = os.path.join(cov_folder, f"{subj}.png")
+            caption = f"Volunteer {subj} (Covariance matrix)"
+            doc.figure(fig, width='3in', caption=caption)
 
     doc.build()
 
@@ -96,24 +290,37 @@ def one_scan(
         subject = subject,
     )
 
+    output_dir = 'scans_1'
+
+    doc.chapter('Study summaries')
+
+    doc.section('Patient study')
+
+    fig = os.path.join(resultspath, 'stage_6_figs', output_dir, 'patients_baseline.png')
+    caption = f"Chronic effect: baseline function in patients and controls"
+    doc.figure(fig, width='6in', caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', output_dir, 'patients_rifampicin_effect.png')
+    caption = f"Acute effect: rifampicin effect sizes in patients and controls"
+    doc.figure(fig, width='6in', caption=caption)
 
     doc.chapter('Numerical outcomes')
 
     doc.section('Rate constants')
 
     for study in STUDIES:
-        table = os.path.join(resultspath, 'stage_5_tables', 'scans_1', study, 'outcomes.csv')
+        table = os.path.join(resultspath, 'stage_5_tables', output_dir, study, 'outcomes.csv')
         caption = f"Primary outcomes for the study {study}."
         doc.table(table, caption=caption) 
 
     doc.section('Constants', clearpage=True)
 
-    table = os.path.join(resultspath, 'stage_5_tables', 'scans_1', 'healthy', 'constants.csv')
+    table = os.path.join(resultspath, 'stage_5_tables', output_dir, 'healthy', 'constants.csv')
     caption = f"Constants for the healthy volunteer studies."
     doc.table(table, caption=caption)
 
     for study in STUDIES:
-        table = os.path.join(resultspath, 'stage_5_tables', 'scans_1', study, 'constants.csv')
+        table = os.path.join(resultspath, 'stage_5_tables', output_dir, study, 'constants.csv')
         caption = f"Constants for the study {study}."
         doc.table(table, caption=caption) 
 
@@ -122,17 +329,34 @@ def one_scan(
     doc.section('Effect plots', clearpage=True)
 
     for study in STUDIES:
-        fig = os.path.join(resultspath, 'stage_6_figs', 'scans_1', study, '_effect_plot.png')
+        fig = os.path.join(resultspath, 'stage_6_figs', output_dir, study, '_effect_plot.png')
         caption = f"Effect of the study {study}"
         doc.figure(fig, width='6in', caption=caption)
 
-    doc.chapter('Kinetics and model fits')
+    doc.chapter('Case reports')
 
-    folder = os.path.join(resultspath, 'stage_2_plotdata', 'scans_1', 'Plots')
-    files = [f for f in os.listdir(folder)]
-    for f in files:
-        fig = os.path.join(folder, f)
-        caption = f"Volunteer {f}"
-        doc.figure(fig, width='7in', caption=caption)
+    plot_folder = os.path.join(resultspath, 'stage_2_plotdata', output_dir, 'Plots')
+    cov_folder = os.path.join(resultspath, 'stage_2_plotdata', output_dir, 'Cov')
+    studies_per_subj = dc.load_tristan_human_subjects()
+    for study in STUDIES:
+        doc.section(study, clearpage=True)
+
+        for subj, subj_study in studies_per_subj.items():
+            if subj_study != f"tristan_humans_{study}":
+                continue
+
+            doc.subsection(subj, clearpage=True)
+
+            fig = os.path.join(plot_folder, f"{subj}.png")
+            caption = f"Volunteer {subj}"
+            doc.figure(fig, width='7in', caption=caption)
+
+            fig = os.path.join(plot_folder, f"{subj}_first_pass.png")
+            caption = f"Volunteer {subj} (first pass)"
+            doc.figure(fig, width='7in', caption=caption)
+
+            fig = os.path.join(cov_folder, f"{subj}.png")
+            caption = f"Volunteer {subj} (Covariance matrix)"
+            doc.figure(fig, width='3in', caption=caption)
 
     doc.build()

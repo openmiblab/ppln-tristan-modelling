@@ -11,9 +11,20 @@ PIPELINE = 'human_modelling'
 def run(build, logfile):
     dir_stats = os.path.join(build, PIPELINE, 'stage_4_stats')
     dir_output = os.path.join(build, PIPELINE, 'stage_5_tables')
+    dir_results = os.path.join(build, 'human_modelling', 'stage_3_concatenate')
+
+    dir_scans = 'scans_2'
+    csv_file = os.path.join(dir_results, dir_scans, 'all_results_vals_wide.csv')
+    table_file = os.path.join(dir_output, dir_scans, 'patients_v_controls_summary.csv')
+    tables.patients_v_controls_summary(csv_file, table_file)
 
     for scans in [[1], [1,2]]:
         dir_scans = f"scans_{len(scans)}"
+
+        # dmr_file = os.path.join(dir_results, dir_scans, 'all_results.dmr.zip') 
+        csv_file = os.path.join(dir_results, dir_scans, 'all_results_vals_wide.csv') 
+        table_file = os.path.join(dir_output, dir_scans, 'patients_v_controls.csv')
+        tables.patients_vs_controls(csv_file, table_file)
 
         # Per study
         for study in ['healthy_rifampicin', 'healthy_ciclosporin', 'healthy_metformin', 'patients_rifampicin']:
@@ -23,7 +34,7 @@ def run(build, logfile):
             tables.outcomes(dir_study_stats, dir_tables)
             tables.constants(dir_study_stats, dir_tables)
             if len(scans)==2:
-                tables.outcomes_diurnal(dir_study_stats, dir_tables, scans)
+                tables.outcomes_diurnal(dir_study_stats, dir_tables)
 
         # Constants for all healthy volunteers
         dir_study_stats = os.path.join(dir_stats, dir_scans, 'healthy')
