@@ -7,6 +7,510 @@ import dcmri as dc
 import pydmr
 
 
+def controls_all_results_combined(human_csv, outfile, sig=2):
+    """Control vs treatment for gadoxetate measures and LFTs, healthy controls.
+
+    Gadoxetate: first-visit vs second-visit value from the human csv.
+    LFTs: LFT(0) vs LFT(1) in the 'drug' study.
+    Effect: (treatment - control) / control per subject, in %.
+    """
+    groups = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    # (label, control column, treatment column, scale)
+    measures = [
+        ('k_e2h (mL/min/100cm3)', 'k_1_e2h', 'ki_2_e2h', 6000),
+        ('k_h2b (mL/min/100cm3)', 'k_1_h2b', 'k_2_h2b', 6000),
+        ('AUC (mM*sec)', 'AUCC_1', 'AUCC_2', 1000),
+        ('RE (%)', 'RE_1', 'RE_2', 100),
+    ]
+    lfts = [('ALT', 'ALT'), ('ALP', 'ALP'), ('Alb', 'Albumin'), ('Bil', 'Bilirubin')]
+
+    def fmt(x):
+        # Round to `sig` significant figures, then write out without exponent
+        return format(Decimal(f'{x:.{sig}g}'), 'f')
+
+    def fmt_p(p):
+        if pd.isna(p):
+            return ''
+        if p < 0.001:
+            return '<0.001'
+        return f'{p:.3f}'
+
+    def mean_ci(vals):
+        """mean (1.96 * standard error)"""
+        vals = vals.dropna()
+        if len(vals) < 2:
+            return ''
+        return f'{fmt(vals.mean())} ({fmt(1.96 * vals.sem())})'
+
+    def per_subject(d, visit, parameter):
+        sel = d[(d['study'] == visit) & (d['parameter'] == parameter)]
+        return pd.to_numeric(sel['value'], errors='coerce').groupby(
+            sel['subject']).mean()
+
+    def make_row(drug, parameter, control, treatment):
+        # Effect per subject in %, for subjects with both values
+        both = pd.concat([control, treatment], axis=1, join='inner').dropna()
+        effect = 100 * (both.iloc[:, 1] - both.iloc[:, 0]) / both.iloc[:, 0]
+
+        # Is the mean percentage effect different from zero?
+        p = (stats.ttest_1samp(effect, 0).pvalue
+             if len(effect) >= 2 else float('nan'))
+
+        return {
+            'drug': drug,
+            'parameter': parameter,
+            'n': len(effect),
+            'control': mean_ci(control),
+            'treatment': mean_ci(treatment),
+            'effect (%)': mean_ci(effect),
+            'p-value': fmt_p(p),
+        }
+
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+
+    rows = []
+    for drug, study in groups.items():
+        # Gadoxetate measures, from the human csv
+        human = human_all.xs(study, level='study')
+        for label, c_col, t_col, scale in measures:
+            control = scale * human[c_col].astype(float)
+            treatment = scale * human[t_col].astype(float)
+            rows.append(make_row(drug, label, control, treatment))
+
+        # Liver function tests, from the dmr file
+        file = dc.fetch(study)
+        d = pydmr.read(file, 'pandas')['pars']
+        info = pydmr.read(file)['data']
+
+        def units_of(par):
+            for key in (par, f'{par}(0)', f'{par}(1)'):
+                if key in info:
+                    return info[key][1]
+            return ''
+
+        for par, label in lfts:
+            pre = per_subject(d, 'drug', f'{par}(0)')
+            post = per_subject(d, 'drug', f'{par}(1)')
+            rows.append(make_row(drug, f'{label} ({units_of(par)})', pre, post))
+
+    table = pd.DataFrame(rows, columns=['drug', 'parameter', 'n', 'control',
+                                        'treatment', 'effect (%)', 'p-value'])
+
+    folder = os.path.dirname(outfile)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    table.to_csv(outfile, index=False, encoding='utf-8-sig')
+    return table
+
+def controls_all_gadoxetate_results(human_csv, outfile, sig=2):
+    """Control vs treatment visit of the healthy controls, from the human csv.
+
+    Control: first-visit value (k_1_e2h, ...). Treatment: second-visit value
+    (ki_2_e2h, ...). Effect: (treatment - control) / control per subject, in %.
+    """
+    groups = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    # (label, control column, treatment column, scale)
+    measures = [
+        ('Uptake (mL/min/100cm3)', 'k_1_e2h', 'ki_2_e2h', 6000),
+        ('Excretion (mL/min/100cm3)', 'k_1_h2b', 'k_2_h2b', 6000),
+        ('AUC (mM*sec)', 'AUCC_1', 'AUCC_2', 1000),
+        ('RE (%)', 'RE_1', 'RE_2', 100),
+    ]
+
+    def fmt(x):
+        # Round to `sig` significant figures, then write out without exponent
+        return format(Decimal(f'{x:.{sig}g}'), 'f')
+
+    def fmt_p(p):
+        if pd.isna(p):
+            return ''
+        if p < 0.001:
+            return '<0.001'
+        return f'{p:.3f}'
+
+    def mean_ci(vals):
+        """mean (1.96 * standard error)"""
+        vals = vals.dropna()
+        if len(vals) < 2:
+            return ''
+        return f'{fmt(vals.mean())} ({fmt(1.96 * vals.sem())})'
+
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+
+    rows = []
+    for drug, study in groups.items():
+        human = human_all.xs(study, level='study')
+
+        for label, c_col, t_col, scale in measures:
+            control = scale * human[c_col].astype(float)
+            treatment = scale * human[t_col].astype(float)
+
+            # Effect per subject in %, for subjects with both values
+            both = pd.concat([control, treatment], axis=1, join='inner').dropna()
+            effect = 100 * (both.iloc[:, 1] - both.iloc[:, 0]) / both.iloc[:, 0]
+
+            # Is the mean percentage effect different from zero?
+            p = (stats.ttest_1samp(effect, 0).pvalue
+                 if len(effect) >= 2 else float('nan'))
+
+            rows.append({
+                'drug': drug,
+                'parameter': label,
+                'n': len(effect),
+                'control': mean_ci(control),
+                'treatment': mean_ci(treatment),
+                'effect (%)': mean_ci(effect),
+                'p-value': fmt_p(p),
+            })
+
+    table = pd.DataFrame(rows, columns=['drug', 'parameter', 'n', 'control',
+                                        'treatment', 'effect (%)', 'p-value'])
+
+    folder = os.path.dirname(outfile)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    table.to_csv(outfile, index=False, encoding='utf-8-sig')
+    return table
+
+def controls_all_results(outfile, sig=2):
+    """Pre/post LFTs in the drug study for the three healthy studies.
+
+    Pre: LFT(0) in study 'drug'. Post: LFT(1) in study 'drug'.
+    Effect: (post - pre) / pre per subject, in %.
+    """
+    groups = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    lfts = [('ALT', 'ALT'), ('ALP', 'ALP'), ('Alb', 'Albumin'), ('Bil', 'Bilirubin')]
+
+    def fmt(x):
+        # Round to `sig` significant figures, then write out without exponent
+        return format(Decimal(f'{x:.{sig}g}'), 'f')
+
+    def fmt_p(p):
+        if pd.isna(p):
+            return ''
+        if p < 0.001:
+            return '<0.001'
+        return f'{p:.3f}'
+
+    def mean_ci(vals):
+        """mean (1.96 * standard error)"""
+        vals = vals.dropna()
+        if len(vals) < 2:
+            return ''
+        return f'{fmt(vals.mean())} ({fmt(1.96 * vals.sem())})'
+
+    def per_subject(d, visit, parameter):
+        sel = d[(d['study'] == visit) & (d['parameter'] == parameter)]
+        return pd.to_numeric(sel['value'], errors='coerce').groupby(
+            sel['subject']).mean()
+
+    rows = []
+    for drug, study in groups.items():
+        file = dc.fetch(study)
+        d = pydmr.read(file, 'pandas')['pars']
+        info = pydmr.read(file)['data']
+
+        def units_of(par):
+            for key in (par, f'{par}(0)', f'{par}(1)'):
+                if key in info:
+                    return info[key][1]
+            return ''
+
+        for par, label in lfts:
+            pre = per_subject(d, 'drug', f'{par}(0)')
+            post = per_subject(d, 'drug', f'{par}(1)')
+
+            # Effect per subject in %, for subjects with both values
+            both = pd.concat([pre, post], axis=1, join='inner').dropna()
+            effect = 100 * (both.iloc[:, 1] - both.iloc[:, 0]) / both.iloc[:, 0]
+
+            # Is the mean percentage effect different from zero?
+            p = (stats.ttest_1samp(effect, 0).pvalue
+                 if len(effect) >= 2 else float('nan'))
+
+            rows.append({
+                'drug': drug,
+                'parameter': f'{label} ({units_of(par)})',
+                'control': mean_ci(pre),
+                'treatment': mean_ci(post),
+                'effect (%)': mean_ci(effect),
+                'p-value': fmt_p(p),
+            })
+
+    table = pd.DataFrame(rows, columns=['drug', 'parameter', 'control', 'treatment',
+                                        'effect (%)', 'p-value'])
+
+    folder = os.path.dirname(outfile)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    table.to_csv(outfile, index=False, encoding='utf-8-sig')
+    return table
+
+
+def controls_visit_comparison(outfile, sig=2):
+    """Control-visit vs drug-visit baseline LFTs for the three healthy studies.
+
+    Control value: LFT(1) in study 'control'.
+    Drug-study value: LFT(0) in study 'drug' (before drug administration).
+    """
+    groups = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    lfts = [('ALT', 'ALT'), ('ALP', 'ALP'), ('Alb', 'Albumin'), ('Bil', 'Bilirubin')]
+
+    def fmt(x):
+        # Round to `sig` significant figures, then write out without exponent
+        return format(Decimal(f'{x:.{sig}g}'), 'f')
+
+    def fmt_p(p):
+        if pd.isna(p):
+            return ''
+        if p < 0.001:
+            return '<0.001'
+        return f'{p:.3f}'
+
+    def summarise(vals):
+        vals = vals.dropna()
+        if len(vals) == 0:
+            return ''
+        return f'{fmt(vals.mean())} ({fmt(vals.std())})'
+
+    def ttest_paired(first, second):
+        """Paired t-test on subjects present in both series."""
+        both = pd.concat([first, second], axis=1, join='inner').dropna()
+        if len(both) < 2:
+            return float('nan')
+        return stats.ttest_rel(both.iloc[:, 0], both.iloc[:, 1]).pvalue
+
+    def per_subject(d, visit, parameter):
+        sel = d[(d['study'] == visit) & (d['parameter'] == parameter)]
+        return pd.to_numeric(sel['value'], errors='coerce').groupby(
+            sel['subject']).mean()
+
+    rows = []
+    for drug, study in groups.items():
+        file = dc.fetch(study)
+        d = pydmr.read(file, 'pandas')['pars']
+        info = pydmr.read(file)['data']
+
+        def units_of(par):
+            for key in (par, f'{par}(0)', f'{par}(1)'):
+                if key in info:
+                    return info[key][1]
+            return ''
+
+        for par, label in lfts:
+            control = per_subject(d, 'control', f'{par}(1)')
+            drug_pre = per_subject(d, 'drug', f'{par}(0)')
+            rows.append({
+                'drug': drug,
+                'parameter': f'{label} ({units_of(par)})',
+                'control': summarise(control),
+                'treatment': summarise(drug_pre),
+                'p-value': fmt_p(ttest_paired(control, drug_pre)),
+            })
+
+    table = pd.DataFrame(rows, columns=['drug', 'parameter', 'control', 'treatment', 'p-value'])
+
+    folder = os.path.dirname(outfile)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    table.to_csv(outfile, index=False, encoding='utf-8-sig')
+    return table
+
+
+def controls_summary(outfile, sig=2, test='anova'):
+    """Demographics and LFTs of the three healthy control groups.
+
+    test : 'anova' (one-way ANOVA on the means) or 'kruskal' (rank-based).
+    """
+    groups = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+
+    def fmt(x):
+        # Round to `sig` significant figures, then write out without exponent
+        return format(Decimal(f'{x:.{sig}g}'), 'f')
+
+    def fmt_p(p):
+        if pd.isna(p):
+            return ''
+        if p < 0.001:
+            return '<0.001'
+        return f'{p:.3f}'
+
+    def summarise(vals):
+        vals = vals.dropna()
+        if len(vals) == 0:
+            return ''
+        return f'{fmt(vals.mean())} ({fmt(vals.std())})'
+
+    def p_groups(samples):
+        """Test whether the group means differ (needs >= 2 groups with n >= 2)."""
+        samples = [s.dropna() for s in samples]
+        samples = [s for s in samples if len(s) >= 2]
+        if len(samples) < 2:
+            return float('nan')
+        if test == 'kruskal':
+            return stats.kruskal(*samples).pvalue
+        return stats.f_oneway(*samples).pvalue
+
+    # Load each healthy study separately
+    pars, infos = {}, {}
+    for name, study in groups.items():
+        file = dc.fetch(study)
+        pars[name] = pydmr.read(file, 'pandas')['pars']
+        infos[name] = pydmr.read(file)['data']
+
+    def units_of(par):
+        for info in infos.values():
+            for key in (par, f'{par}(0)'):
+                if key in info:
+                    return info[key][1]
+        return ''
+
+    def per_subject(name, parameter, scl=1):
+        d = pars[name]
+        return scl * (d.loc[d['parameter'] == parameter]
+                      .groupby('subject')['value'].mean().astype(float))
+
+    def new_row(label, samples):
+        row = {'parameter': label}
+        for name, s in samples.items():
+            row[name] = summarise(s)
+        row['p'] = fmt_p(p_groups(list(samples.values())))
+        return row
+
+    rows = []
+
+    # Count: number of subjects per group
+    n_row = {'parameter': 'n'}
+    for name in groups:
+        n_row[name] = pars[name]['subject'].nunique()
+    n_row['p'] = '-'
+    rows.append(n_row)
+
+    # Demographics
+    def add_demographic(par, label, scl=1, unit=None):
+        samples = {name: per_subject(name, par, scl) for name in groups}
+        unit = units_of(par) if unit is None else unit
+        rows.append(new_row(f'{label} ({unit})', samples))
+
+    add_demographic('Age', 'Age')
+    add_demographic('Sex', 'Male', 100, '%')
+    add_demographic('BMI', 'BMI')
+    add_demographic('Weight', 'Weight')
+    add_demographic('eGFR', 'eGFR')
+
+    # Liver function tests (baseline value, parameter(0))
+    def add_lft(par, label):
+        samples = {name: per_subject(name, f'{par}(0)') for name in groups}
+        rows.append(new_row(f'{label} ({units_of(par)})', samples))
+
+    add_lft('ALT', 'ALT')
+    add_lft('ALP', 'ALP')
+    add_lft('Alb', 'Albumin')
+    add_lft('Bil', 'Bilirubin')
+
+    table = pd.DataFrame(rows, columns=['parameter', *groups, 'p'])
+
+    folder = os.path.dirname(outfile)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    table.to_csv(outfile, index=False, encoding='utf-8-sig')
+    return table
+
+
+
+
+def diurnal_variations(human_csv, outfile, sig=2, scale=6000):
+    """Compare ki and kf (e2h) at the control and treatment visits.
+
+    Control visit: ki_1_e2h vs kf_1_e2h. Treatment visit: ki_2_e2h vs kf_2_e2h.
+    p-value: paired t-test of ki vs kf on the same subjects.
+    """
+    groups = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    # (visit label, ki column, kf column)
+    visits = [
+        ('control', 'ki_1_e2h', 'kf_1_e2h'),
+        ('treatment', 'ki_2_e2h', 'kf_2_e2h'),
+    ]
+
+    def fmt(x):
+        # Round to `sig` significant figures, then write out without exponent
+        return format(Decimal(f'{x:.{sig}g}'), 'f')
+
+    def fmt_p(p):
+        if pd.isna(p):
+            return ''
+        if p < 0.001:
+            return '<0.001'
+        return f'{p:.3f}'
+
+    def mean_ci(vals):
+        """mean (1.96 * standard error)"""
+        vals = vals.dropna()
+        if len(vals) < 2:
+            return ''
+        return f'{fmt(vals.mean())} ({fmt(1.96 * vals.sem())})'
+
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+
+    rows = []
+    for drug, study in groups.items():
+        human = human_all.xs(study, level='study')
+
+        for visit, ki_col, kf_col in visits:
+            ki = scale * human[ki_col].astype(float)
+            kf = scale * human[kf_col].astype(float)
+
+            # Subjects with both values
+            both = pd.concat([ki, kf], axis=1, join='inner').dropna()
+
+            p = (stats.ttest_rel(both.iloc[:, 0], both.iloc[:, 1]).pvalue
+                 if len(both) >= 2 else float('nan'))
+
+            rows.append({
+                'drug': drug,
+                'visit': visit,
+                'n': len(both),
+                'ki (mL/min/100cm3)': mean_ci(ki),
+                'kf (mL/min/100cm3)': mean_ci(kf),
+                'p-value': fmt_p(p),
+            })
+
+    table = pd.DataFrame(rows, columns=['drug', 'visit', 'n', 'ki (mL/min/100cm3)',
+                                        'kf (mL/min/100cm3)', 'p-value'])
+
+    folder = os.path.dirname(outfile)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    table.to_csv(outfile, index=False, encoding='utf-8-sig')
+    return table
+
+
+
+
 def patients_v_controls_summary(
         csvfile, outfile, sig=2,
         equal_var=False,
@@ -15,8 +519,6 @@ def patients_v_controls_summary(
     is_patient = df['study'] == 'tristan_humans_patients_rifampicin'
     is_control = df['study'] != 'tristan_humans_patients_rifampicin'
     is_rifampicin_control = df['study'] == 'tristan_humans_healthy_rifampicin'
-
-    
 
     def fmt(x):
         # Round to `sig` significant figures, then write out without exponent

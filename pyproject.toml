@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ppln-tristan-human_modelling"
+version = "1.0.0"
+dependencies = [
+    'numpy',
+    'scipy',
+    'pandas',
+    'matplotlib',
+    'pingouin',
+    'joblib',
+    'pydmr',
+    'miblab',
+    'dcmri',
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

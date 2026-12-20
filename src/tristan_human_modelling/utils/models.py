@@ -12,7 +12,7 @@ import dcmri as dc
 # -- Fixing excretion rate per visit: cuts 2 (Thf, Thi)
 
 
-CONFIG = {
+STATE = {
     'heartlung': 'chain',          # Smoother first pass data
     'organs': '2cxm',              # Long acquisition times reveal extravasation
     'lagut': 'comp',
@@ -20,8 +20,6 @@ CONFIG = {
     'liver': '1I-IC',              # Intracellular agent
     'baseline': 'measured',        # Data are available on precontrast T1
     'sequence': 'ZTE-3D-SPGR-SS',  # Echo times are assumed to be zero
-    't2s_relaxation_ao': None,     # No T2* relaxation with TE=0
-    't2s_relaxation_li': None,     # No T2* relaxation with TE=0
     'calibrate': True,             # Derive signal scaling factor from data
     'trigger': True,               # Signals are retrospectively triggered
     'estimate_bat': 'ttp',         # Use the dedicated BAT estimator
@@ -44,14 +42,13 @@ INIT = {
     'T_e_or': 120,
     'T_lag': 30,
     'v_e_li': 0.25,
-
     'E_li': 0.1,
     'T_h': 4 * 60 * 60,
 }
 FREE = {
     'BAT': (-30, 30),
 
-    'fCO_li': (0.01, 0.99),
+    'fCO_li': (0.01, 0.99), 
     'CO': (20, 200),
     'T_hl': (0, 30),
     'D_hl': (0.01, 0.99),
@@ -61,24 +58,24 @@ FREE = {
     'E_ki': (0.01, 0.5),
     'T_lag': (0, 120),
     'v_e_li': (0.01, 0.5),
-
     'E_li': (0, 1),
     'T_h': (600, 6 * 60 * 60),
 }
 
 
 def one_scan_controls(subj, data, subjects, dir_results):
-    config = CONFIG
+    state = STATE
     data |= INIT
     data['pfree'] = FREE 
 
-    model = dc.InverseAortaLiver(**config)
+    model = dc.InverseAortaLiver().set(state)
     study = subjects[subj]
+
     return _fit_model(subj, data, dir_results, model, study, scans=1)
 
 
 def two_scan_controls(subj, data, subjects, dir_results, dir_results_one_scan):
-    config = CONFIG | {
+    config = STATE | {
         'bolus': 'dual',           # Two independent injections performed
         'non_stationary': 'U',     # Uptake rate changes during the course of the experiment
         'estimate_bat': 'dual',    # If initialized with first scan fit, only 2nd bat's from each scan are fitted
@@ -95,7 +92,7 @@ def two_scan_controls(subj, data, subjects, dir_results, dir_results_one_scan):
     }
 
     # Initialize with one-scan model results
-    model_one_scan = dc.InverseAortaLiver(**CONFIG)
+    model_one_scan = dc.InverseAortaLiver().set(STATE)
     pars_one_scan = os.path.join(dir_results_one_scan, 'Pars', subj + '.dmr')
     results_one_scan, _, _ = model_one_scan.load(pars_one_scan)
     data |= results_one_scan['popt'] 
@@ -113,13 +110,13 @@ def two_scan_controls(subj, data, subjects, dir_results, dir_results_one_scan):
         fix = ['Ei_li', 'Ef_li', 'T_h', 'BAT_2']
         data['pfree'] = {k: v for k, v in data['pfree'].items() if k not in fix}
 
-    model = dc.InverseAortaLiverSplit(**config)
+    model = dc.InverseAortaLiverSplit().set(config)
     study = subjects[subj]
     return _fit_model(subj, data, dir_results, model, study, scans=2)
 
 
 def one_scan(subj, data, subjects, dir_results):
-    config = CONFIG
+    config = STATE
     data |= INIT | { 
         'E_1_li': INIT['E_li'],
         'E_2_li': INIT['E_li'],
@@ -134,13 +131,13 @@ def one_scan(subj, data, subjects, dir_results):
         'T_1_h': FREE['T_h'],
         'T_2_h': FREE['T_h'],
     }
-    model = dc.InverseAortaLiverDrug(**config)
+    model = dc.InverseAortaLiverDrug().set(config)
     study = subjects[subj]
     return _fit_model(subj, data, dir_results, model, study, scans=1)
 
 
 def two_scan(subj, data, subjects, dir_results, dir_results_one_scan=None):
-    config = CONFIG | {
+    config = STATE | {
         'bolus': 'dual',           # Two independent injections performed
         'non_stationary': 'U',     # Uptake rate changes during the course of the experiment
         'estimate_bat': 'dual',    # If initialized with first scan fit, only 2nd bat's from each scan are fitted
@@ -166,10 +163,10 @@ def two_scan(subj, data, subjects, dir_results, dir_results_one_scan=None):
         'T_2_h': FREE['T_h'],
     }
     study = subjects[subj]
-    model = dc.InverseAortaLiverSplitDrug(**config)
+    model = dc.InverseAortaLiverSplitDrug().set(config)
 
     # Initialize with one-scan model results
-    model_one_scan = dc.InverseAortaLiverDrug(**CONFIG)
+    model_one_scan = dc.InverseAortaLiverDrug().set(STATE)
     pars_one_scan = os.path.join(dir_results_one_scan, 'Pars', subj + '.dmr')
     results_one_scan, _, _ = model_one_scan.load(pars_one_scan)
     data |= results_one_scan['popt'] 
@@ -207,11 +204,11 @@ def _fit_model(subj, data, dir_results, model, study, scans=None, **kwargs):
     logging.info(f"Training subject {subj}")
 
     try:
-        result = model(data, verbose=2, **kwargs)
+        result = model.run(data, verbose=2, **kwargs)
         logging.info(f"Success training subject {subj}")
     except:
         logging.exception(f"Failed training subject {subj}")
-        return False
+        return
 
     model.save(result, pars_file, subj=subj, study=study)
 
@@ -220,40 +217,40 @@ def _fit_model(subj, data, dir_results, model, study, scans=None, **kwargs):
     return True
 
 def plot_one_scan_controls(subj, data, dir_results, dir_plots):
-    config = CONFIG
+    config = STATE
     data |= INIT 
-    model = dc.InverseAortaLiver(**config)
+    model = dc.InverseAortaLiver().set(config)
 
     return _plot_model_fit(subj, data, dir_results, dir_plots, model, scans=1)
 
 
 def plot_two_scan_controls(subj, data, dir_results, dir_plots):
-    config = CONFIG | {
+    config = STATE | {
         'bolus': 'dual',             
         'non_stationary': 'U',        
         'estimate_bat': 'dual',
     }
     data |= INIT
-    model = dc.InverseAortaLiverSplit(**config)
+    model = dc.InverseAortaLiverSplit().set(config)
 
     return _plot_model_fit(subj, data, dir_results, dir_plots, model,  scans=2)
 
 def plot_one_scan(subj, data, dir_results, dir_plots):
-    config = CONFIG
+    config = STATE
     data |= INIT 
-    model = dc.InverseAortaLiverDrug(**config)
+    model = dc.InverseAortaLiverDrug().set(config)
 
     return _plot_model_fit(subj, data, dir_results, dir_plots, model, scans=1)
 
 
 def plot_two_scan(subj, data, dir_results, dir_plots):
-    config = CONFIG | {
+    config = STATE | {
         'bolus': 'dual',             
         'non_stationary': 'U',        
         'estimate_bat': 'dual',
     }
     data |= INIT
-    model = dc.InverseAortaLiverSplitDrug(**config)
+    model = dc.InverseAortaLiverSplitDrug().set(config)
 
     return _plot_model_fit(subj, data, dir_results, dir_plots, model,  scans=2)
 
@@ -280,6 +277,9 @@ def _plot_model_fit(subj, data, dir_results, dir_plots, model, scans=None):
     plot_file_pvar = os.path.join(pvar_path, subj + '.png')
 
     logging.info(f"Plotting subject {subj}")
+
+
+    #result, _, _ = model.load(pars_file) # tmp
 
     try:
         result, _, _ = model.load(pars_file)

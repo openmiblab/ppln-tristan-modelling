@@ -8,6 +8,12 @@ import pydmr
 import pandas as pd
 from scipy import stats
 import dcmri as dc
+from matplotlib.patches import Rectangle
+
+
+from matplotlib.patches import Rectangle
+from scipy.cluster import hierarchy
+from scipy.spatial.distance import squareform
 
 
 sym = {
@@ -247,6 +253,122 @@ def diurnal_k_combined(datafile, output_file, figpath, study, ylim=[60,60]):
     plt.close()
 
 
+def diurnal_k_all_drugs(human_csv, dir_output, figpath):
+    """Diurnal k_e2h for three drugs, one row per drug (control | treatment).
+
+    ylim_treatment : dict, drug -> upper y-limit of the treatment panel,
+        e.g. {'Rifampicin': 60, 'Ciclosporin': 40, 'Metformin': 30}.
+        Drugs not in the dict use ylim_control.
+    """
+    ylim_control=60
+    ylim_treatment = {'Rifampicin': 3, 'Ciclosporin': 30, 'Metformin': 60}
+    
+    groups = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Cyclosporine': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    fontsize = 10
+    titlesize = 12
+    markersize = 6
+    nrows = len(groups)
+
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+
+    fig, axes = plt.subplots(nrows, 2, figsize=(8, 3.8 * nrows), squeeze=False)
+    fig.subplots_adjust(
+        left=0.1,
+        right=0.9,
+        bottom=0.15 / nrows * 1.5,
+        top=1 - 0.12 / nrows * 1.5,
+        wspace=0.3,
+        hspace=0.45,
+    )
+
+    for r, (drug, study) in enumerate(groups.items()):
+        ax = {'1_e2h': axes[r, 0], '2_e2h': axes[r, 1]}
+
+        # Panel formatting
+        for visit, name, lim in [
+            ('1', 'Control', ylim_control),
+            ('2', 'Treatment', ylim_treatment.get(drug, ylim_control)),
+        ]:
+            a = ax[f'{visit}_e2h']
+            a.set_title(f'{drug} - {name}', fontsize=titlesize)
+            a.set_xlabel('Time of day (hrs)', fontsize=fontsize)
+            a.set_ylabel('k_e2h (mL/min/100mL)', fontsize=fontsize)
+            a.set_ylim(0, lim)
+            a.tick_params(axis='x', labelsize=fontsize)
+            a.tick_params(axis='y', labelsize=fontsize)
+
+        # Parameters from the csv; acquisition times from the dmr file
+        human = human_all.xs(study, level='study')
+        rois_all = pydmr.read(dc.fetch(study), format='nest')['rois']
+
+        diffs = {'1': [], '2': []}   # kf - ki (plotted units)
+        rates = {'1': [], '2': []}   # (kf - ki) / duration, per hour
+
+        subjects = sorted(s for s in human.index if s in rois_all)
+        for i, s in enumerate(subjects):
+
+            # Skip subjects without time-varying parameters (one scan protocol)
+            cols = [f'{p}_{v}_e2h' for p in ('ki', 'kf') for v in ('1', '2')]
+            if human.loc[s, cols].isna().any():
+                continue
+
+            # Simulated duration for the subject
+            rois = rois_all[s]
+            time_2_control = rois['control']['time_2'] - rois['control']['time_1'][0]
+            time_2_drug = rois['drug']['time_2'] - rois['drug']['time_1'][0]
+            tmax = [max(time_2_control), max(time_2_drug)]
+
+            for visit in ['1', '2']:
+
+                # Acquisition times for the visit
+                t0 = rois['control']['time_1'][0] if visit == '1' else rois['drug']['time_1'][0]
+                tm = tmax[0] if visit == '1' else tmax[1]
+                t = np.arange(t0, t0 + tm, 1)
+
+                # Interpolate parameters on acquisition time
+                ki_e2h = human.loc[s, f'ki_{visit}_e2h']
+                kf_e2h = human.loc[s, f'kf_{visit}_e2h']
+                khe = np.interp(t, [t[0], t[-1]], [ki_e2h, kf_e2h])
+
+                dk = 6000 * (kf_e2h - ki_e2h)
+                hours = (t[-1] - t[0]) / 3600
+                diffs[visit].append(dk)
+                rates[visit].append(dk / hours)
+
+                # Plot parameters
+                si = i / len(subjects)
+                ax[f"{visit}_e2h"].plot(
+                    t / 3600, khe * 6000, '-',
+                    label=s,
+                    marker='o', markevery=[0, len(t) - 1],
+                    markersize=markersize, color=color(si),
+                )
+
+        # Rate of change and p-value for the mean change (kf - ki)
+        for visit in ['1', '2']:
+            d = np.array(diffs[visit], dtype=float)
+            rt = np.array(rates[visit], dtype=float)
+            ok = ~np.isnan(d) & ~np.isnan(rt)
+            d, rt = d[ok], rt[ok]
+            if len(d) < 2:
+                continue
+            p = stats.ttest_1samp(d, 0).pvalue
+            ptxt = 'p < 0.001' if p < 0.001 else f'p = {p:.3f}'
+            se = rt.std(ddof=1) / np.sqrt(len(rt))
+            rtxt = f'{rt.mean():.2f} ({1.96 * se:.2f}) mL/min/100cm3/hr'
+            a = ax[f'{visit}_e2h']
+            a.text(0.04, 0.96, f'{rtxt}\n{ptxt}', transform=a.transAxes,
+                   ha='left', va='top', fontsize=8)
+
+
+    plot_file = os.path.join(dir_output, figpath)
+    os.makedirs(dir_output, exist_ok=True)
+    plt.savefig(fname=plot_file)
+    plt.close()
 
 def patients_vs_controls_baseline(
     csvfile, figfile,
@@ -1120,7 +1242,7 @@ def plot_six_drugs_traffic_light(csv_file, outputdir, filename):
         """Colour by the 95% CI of the effect (in %)."""
         lower, upper = mean - ci, mean + ci
         if lower > 0:
-            return 'tab:blue'      # promotion: whole CI above zero
+            return 'tab:blue'      # induction: whole CI above zero
         if upper < -20:
             return 'tab:red'
         if upper < 0:
@@ -1158,7 +1280,7 @@ def plot_six_drugs_traffic_light(csv_file, outputdir, filename):
 
     # Legend (proxy handles instead of dummy out-of-range points)
     legend = [Line2D([], [], marker='o', ls='', color=c, label=label)
-              for c, label in [('tab:blue', 'promotion'),
+              for c, label in [('tab:blue', 'induction'),
                                ('tab:green', 'no effect'),
                                ('tab:orange', 'inhibition'),
                                ('tab:red', 'inhibition > 20%')]]
@@ -1187,7 +1309,7 @@ def plot_three_drugs_traffic_light(csv_file, outputdir, filename):
         """Colour by the 95% CI of the effect (in %)."""
         lower, upper = mean - ci, mean + ci
         if lower > 0:
-            return 'tab:blue'      # promotion: whole CI above zero
+            return 'tab:blue'      # induction: whole CI above zero
         if upper < -20:
             return 'tab:red'
         if upper < 0:
@@ -1219,7 +1341,7 @@ def plot_three_drugs_traffic_light(csv_file, outputdir, filename):
 
     # Legend (proxy handles instead of dummy out-of-range points)
     legend = [Line2D([], [], marker='o', ls='', color=c, label=label)
-              for c, label in [('tab:blue', 'promotion'),
+              for c, label in [('tab:blue', 'induction'),
                                ('tab:green', 'no effect'),
                                ('tab:orange', 'inhibition'),
                                ('tab:red', 'inhibition > 20%')]]
@@ -1230,8 +1352,7 @@ def plot_three_drugs_traffic_light(csv_file, outputdir, filename):
     plt.close()
 
 
-def plot_traffic_light_humans_rats(human_csv, rat_csv, outputdir, 
-                                   filename):
+def plot_traffic_light_humans_rats(human_csv, rat_csv, outputdir, filename):
     human = pd.read_csv(human_csv, index_col=['subject', 'study'])
     rat = pd.read_csv(rat_csv)
     pngfile = os.path.join(outputdir, filename)
@@ -1243,8 +1364,15 @@ def plot_traffic_light_humans_rats(human_csv, rat_csv, outputdir,
     rat_studies = {'Asunaprevir': 5, 'Bosentan': 10, 'Cyclosporine': 8,
                    'Ketoconazole': 7, 'Pioglitazone': 6, 'Rifampicin': 12}
 
-    # Drug order: the three with human data first, then the remaining rat drugs
-    drugs = ['Rifampicin', 'Cyclosporine', 'Metformin', 'Ketoconazole', 'Asunaprevir', 'Bosentan', 'Pioglitazone']
+    # Panels from top to bottom: lists of (drug, species), one row each
+    panels = [
+        [('Rifampicin', 'humans'), ('Rifampicin', 'rats')],
+        [('Cyclosporine', 'humans'), ('Cyclosporine', 'rats')],
+        [('Metformin', 'humans'), ('Ketoconazole', 'rats'),
+         ('Asunaprevir', 'rats'), ('Bosentan', 'rats'),
+         ('Pioglitazone', 'rats')],
+    ]
+    marker = {'humans': 'D', 'rats': 'o'}
 
     params = ['ke_e2h', 'ke_h2b']
     label = {'ke_e2h': 'k_e2h', 'ke_h2b': 'k_h2b'}
@@ -1254,7 +1382,7 @@ def plot_traffic_light_humans_rats(human_csv, rat_csv, outputdir,
         """Colour by the 95% CI of the effect (in %)."""
         lower, upper = mean - ci, mean + ci
         if lower > 0:
-            return 'tab:blue'      # promotion: whole CI above zero
+            return 'tab:blue'      # induction: whole CI above zero
         if upper < -20:
             return 'tab:red'
         if upper < 0:
@@ -1273,98 +1401,91 @@ def plot_traffic_light_humans_rats(human_csv, rat_csv, outputdir,
         eff = 100 * (wide[2] - wide[1]) / wide[1]
         return eff.rename(columns={v: k for k, v in rat_param.items()})[params]
 
-    # Collect rows: (y position, drug, species, effect table, marker)
-    # and the y positions of the dividers between drugs
-    rows, dividers, y = [], [], 0.0
-    same_drug_step = 0.05   # human row -> rat row of the same drug
-    drug_step = 0.1        # between drugs, if either has a human row
-    rat_only_step = 0.05    # between consecutive rat-only drugs (no divider)
-    for i, drug in enumerate(drugs):
-        if drug in human_studies:
-            rows.append((y, drug, 'humans',
-                         human_effect(human_studies[drug]), 'D'))
-            if drug in rat_studies:
-                y += same_drug_step
-        if drug in rat_studies:
-            rows.append((y, drug, 'rats',
-                         rat_effect(rat_studies[drug]), 'o'))
-        if i < len(drugs) - 1:
-            rat_only = drug not in human_studies and drugs[i + 1] not in human_studies
-            if rat_only:
-                y += rat_only_step
-            else:
-                dividers.append(y + drug_step / 2)
-                y += drug_step
+    def get_effect(drug, species):
+        if species == 'humans':
+            return human_effect(human_studies[drug])
+        return rat_effect(rat_studies[drug])
 
     fs = 10
 
-    # Set up figure
-    fig, axes = plt.subplots(1, 2, figsize=(7, 6), sharey=True)
-    fig.subplots_adjust(left=0.2, right=0.6, wspace=0.25)
-    for ax, par in zip(axes, params):
-        ax.set_title(f'{label[par]} effect (%)', fontsize=fs, pad=10)
-        ax.set_xlim(-100, 100)
-        ax.set_xticks([-100, -50, 0])
-        ax.tick_params(axis='x', labelsize=8)
-        ax.grid(which='major', axis='x', linestyle='-')
-        for yd in dividers:
-            ax.axhline(yd, color='gray', lw=0.8)
-
-    for ypos, drug, species, effect, marker in rows:
-        mean = effect.mean()
-        ci = 1.96 * effect.sem()
-        alpha = 1.0 if species == 'rats' else 1.0
-        for ax, par in zip(axes, params):
-            ax.errorbar(mean[par], ypos, xerr=ci[par], fmt=marker,
-                        color=effect_color(mean[par], ci[par]), alpha=alpha)
-
-    # Left: one label per drug, centred on its rows
-    drug_pos = {}
-    for ypos, drug, *_ in rows:
-        drug_pos.setdefault(drug, []).append(ypos)
-    axes[0].set_yticks([np.mean(p) for p in drug_pos.values()])
-    axes[0].set_yticklabels(list(drug_pos), fontsize=fs)
-    axes[0].tick_params(axis='y', length=0)
-    axes[0].invert_yaxis()  # first drug at the top
-
-    # Right: species label next to each row
-    for ypos, drug, species, effect, marker in rows:
-        axes[1].text(1.02, ypos, species, fontsize=fs, va='center',
-                     transform=axes[1].get_yaxis_transform())
-
-    # p-values: human vs rat means for drugs that have both
-    by_key = {(drug, species): (ypos, effect)
-              for ypos, drug, species, effect, marker in rows}
+    # Panel heights proportional to the number of rows -> equal row spacing
+    heights = [len(p) for p in panels]
+    fig, axes = plt.subplots(len(panels), 2, sharex='col', figsize=(7, 5),
+                             gridspec_kw={'height_ratios': heights})
+    fig.subplots_adjust(left=0.2, right=0.6, wspace=0.25, hspace=0.08)
 
     x0, x1 = 54, 57   # bracket start and end (data units)
 
-    for drug in drugs:
-        if (drug, 'humans') not in by_key or (drug, 'rats') not in by_key:
-            continue
-        yh, eff_h = by_key[(drug, 'humans')]
-        yr, eff_r = by_key[(drug, 'rats')]
-        for ax, par in zip(axes, params):
-            p = stats.ttest_ind(eff_h[par].dropna(), eff_r[par].dropna(),
-                                equal_var=False).pvalue
-            ptxt = 'p < 0.001' if p < 0.001 else f'p = {p:.3f}'
-            ax.plot([x0, x1, x1, x0], [yh, yh, yr, yr], color='black', lw=0.8)
-            ax.annotate(ptxt, xy=(x1, (yh + yr) / 2),
-                        xytext=(4, 0), textcoords='offset points',
-                        rotation=90, ha='left', va='center', fontsize=8)
+    for r, rows in enumerate(panels):
+        n = len(rows)
 
-    # Legend: colours for the effect, marker shapes for the species
-    legend = [Line2D([], [], marker='o', ls='', color=c, label=label)
-              for c, label in [('tab:blue', 'promotion'),
-                               ('tab:green', 'no effect'),
-                               ('tab:orange', 'inhibition'),
-                               ('tab:red', 'inhibition > 20%')]]
-    # legend += [Line2D([], [], marker=m, ls='', color='gray', label=lab)
-    #            for m, lab in [('D', 'humans'), ('o', 'rats')]]
-    axes[1].legend(handles=legend, loc='center left', bbox_to_anchor=(1.6, 0.5))
+        for c, par in enumerate(params):
+            ax = axes[r, c]
+            ax.set_xlim(-100, 100)
+            ax.set_xticks([-100, -50, 0])
+            ax.tick_params(axis='x', labelsize=8)
+            ax.grid(which='major', axis='x', linestyle='-')
+            ax.set_ylim(n - 0.5, -0.5)          # first row at the top
+            if r == 0:
+                ax.set_title(f'{label[par]} effect (%)', fontsize=fs, pad=10)
+
+        # Plot one row per (drug, species), equally spaced
+        effects = {}
+        for y, (drug, species) in enumerate(rows):
+            effect = get_effect(drug, species)
+            effects[(drug, species)] = (y, effect)
+            mean = effect.mean()
+            ci = 1.96 * effect.sem()
+            for c, par in enumerate(params):
+                axes[r, c].errorbar(mean[par], y, xerr=ci[par],
+                                    fmt=marker[species],
+                                    color=effect_color(mean[par], ci[par]))
+
+        # Left: one label per drug, centred on its rows
+        drug_pos = {}
+        for y, (drug, species) in enumerate(rows):
+            drug_pos.setdefault(drug, []).append(y)
+        axes[r, 0].set_yticks([np.mean(p) for p in drug_pos.values()])
+        axes[r, 0].set_yticklabels(list(drug_pos), fontsize=fs)
+        axes[r, 0].tick_params(axis='y', length=0)
+        axes[r, 1].set_yticks([])
+
+        # Right: species label next to each row
+        for y, (drug, species) in enumerate(rows):
+            axes[r, 1].text(1.02, y, species, fontsize=fs, va='center',
+                            transform=axes[r, 1].get_yaxis_transform())
+
+        # Human vs rat p-values for drugs that have both
+        for drug in drug_pos:
+            if (drug, 'humans') not in effects or (drug, 'rats') not in effects:
+                continue
+            yh, eff_h = effects[(drug, 'humans')]
+            yr, eff_r = effects[(drug, 'rats')]
+            for c, par in enumerate(params):
+                p = stats.ttest_ind(eff_h[par].dropna(), eff_r[par].dropna(),
+                                    equal_var=False).pvalue
+                ptxt = 'p < 0.001' if p < 0.001 else f'p = {p:.3f}'
+                ax = axes[r, c]
+                ax.plot([x0, x1, x1, x0], [yh, yh, yr, yr],
+                        color='black', lw=0.8)
+                ax.annotate(ptxt, xy=(x1, (yh + yr) / 2),
+                            xytext=(4, 0), textcoords='offset points',
+                            rotation=90, ha='left', va='center', fontsize=8)
+
+    # Single legend for the whole figure
+    legend = [Line2D([], [], marker='o', ls='', color=c, label=lab)
+              for c, lab in [('tab:blue', 'induction'),
+                             ('tab:green', 'no effect'),
+                             ('tab:orange', 'inhibition'),
+                             ('tab:red', 'inhibition > 20%')]]
+    fig.legend(handles=legend, loc='center left', bbox_to_anchor=(0.71, 0.5))
 
     os.makedirs(outputdir, exist_ok=True)
     plt.savefig(pngfile, dpi=150)
     plt.close()
+
+
+
 
 
 def plot_traffic_light_humans_rats_short(human_csv, rat_csv, outputdir, filename):
@@ -1387,7 +1508,7 @@ def plot_traffic_light_humans_rats_short(human_csv, rat_csv, outputdir, filename
         """Colour by the 95% CI of the effect (in %)."""
         lower, upper = mean - ci, mean + ci
         if lower > 0:
-            return 'tab:blue'      # promotion: whole CI above zero
+            return 'tab:blue'      # induction: whole CI above zero
         if upper < -20:
             return 'tab:red'
         if upper < 0:
@@ -1474,7 +1595,7 @@ def plot_traffic_light_humans_rats_short(human_csv, rat_csv, outputdir, filename
 
     # Legend
     legend = [Line2D([], [], marker='o', ls='', color=c, label=label)
-              for c, label in [('tab:blue', 'promotion'),
+              for c, label in [('tab:blue', 'induction'),
                                ('tab:green', 'no effect'),
                                ('tab:orange', 'inhibition'),
                                ('tab:red', 'inhibition > 20%')]]
@@ -1487,10 +1608,399 @@ def plot_traffic_light_humans_rats_short(human_csv, rat_csv, outputdir, filename
     plt.close()
 
 
+from matplotlib.patches import Rectangle
+from scipy.cluster import hierarchy
+from scipy.spatial.distance import squareform
+
+
+def effects_correlations(human_csv, outputdir, filename, method='pearson',
+                            linkage='average'):
+    """Top: clustered correlation matrix of all effect sizes.
+    Bottom: scatter plots of the bilirubin and ALP effects against model effects.
+
+    Effects are (parameter 2 - parameter 1) per subject, pooled over the studies.
+    """
+    studies = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    markers = {'Rifampicin': 'o', 'Ciclosporin': 's', 'Metformin': '^'}
+    colors = {'Rifampicin': 'tab:blue', 'Ciclosporin': 'tab:orange',
+              'Metformin': 'tab:green'}
+
+    # Model parameters from human_csv: (label, parameter 2, parameter 1, scale)
+    model_diffs = [
+        ('k_e2h', 'ki_2_e2h', 'k_1_e2h', 6000),
+        ('k_h2b', 'k_2_h2b', 'k_1_h2b', 6000),
+        ('AUC', 'AUCC_2', 'AUCC_1', 1000),
+        ('RE', 'RE_2', 'RE_1', 100),
+    ]
+    # Lab values from the dmr files: (label, parameter name)
+    lfts = [('Bilirubin', 'Bil'), ('Albumin', 'Alb'), ('ALT', 'ALT'), ('ALP', 'ALP')]
+    lab_names = [f'{par}({v})' for _, par in lfts for v in (0, 1)]
+
+    # Scatter panels: (x column, x label, y column, y label)
+    scatter_panels = [
+        ('Bilirubin', 'Bilirubin effect (umol/L)',
+         'k_e2h', 'k_e2h effect (mL/min/100cm3)'),
+        ('ALP', 'ALP effect (U/L)',
+         'k_h2b', 'k_h2b effect (mL/min/100cm3)'),
+    ]
+
+    test = stats.spearmanr if method == 'spearman' else stats.pearsonr
+
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+
+    # ---- Effect sizes: one table per study ----
+    tables = {}
+    for name, study in studies.items():
+        human = human_all.xs(study, level='study')
+
+        data = pydmr.read(dc.fetch(study))['pars']
+        df = pd.DataFrame(
+            [(s, st, p, v) for (s, st, p), v in data.items()],
+            columns=['subject', 'study', 'parameter', 'value'],
+        )
+        sub = df[(df.study == 'drug') & (df.parameter.isin(lab_names))].copy()
+        sub['value'] = pd.to_numeric(sub['value'], errors='coerce')
+        wide = sub.pivot_table(index='subject', columns='parameter', values='value')
+
+        t = pd.DataFrame({
+            lab: scale * (human[p2] - human[p1]).astype(float)
+            for lab, p2, p1, scale in model_diffs
+        })
+        for lab, par in lfts:
+            t[lab] = wide[f'{par}(1)'] - wide[f'{par}(0)']
+        tables[name] = t
+
+    effects = pd.concat(list(tables.values()), keys=list(tables))
+    cols = list(effects.columns)
+    n = len(cols)
+
+    # ---- Pairwise correlations on subjects with both values ----
+    rmat = np.full((n, n), np.nan)
+    pmat = np.full((n, n), np.nan)
+    for i, a in enumerate(cols):
+        for j, b in enumerate(cols):
+            if i == j:
+                rmat[i, j] = 1.0
+                continue
+            pair = effects[[a, b]].dropna()
+            if len(pair) >= 3:
+                res = test(pair[a], pair[b])
+                rmat[i, j], pmat[i, j] = res[0], res[1]
+
+    # Hierarchical clustering on the distance 1 - |r|
+    dist = 1 - np.abs(np.nan_to_num(rmat, nan=0.0))
+    dist = (dist + dist.T) / 2
+    np.fill_diagonal(dist, 0)
+    Z = hierarchy.linkage(squareform(dist, checks=False), method=linkage)
+
+    # ---- Layout ----
+    fig = plt.figure(figsize=(9, 11.5))
+    outer = fig.add_gridspec(2, 1, height_ratios=[1.35, 1], hspace=0.35)
+
+    # Top row: dendrogram, heatmap and colorbar, centred
+    gs_top = outer[0].subgridspec(2, 4, width_ratios=[0.25, 1, 0.03, 0.25],
+                                  height_ratios=[0.2, 1], hspace=0.02, wspace=0.05)
+    ax_d = fig.add_subplot(gs_top[0, 1])
+    ax = fig.add_subplot(gs_top[1, 1])
+    ax_c = fig.add_subplot(gs_top[1, 2])
+
+    # Bottom row: two scatter plots
+    gs_bot = outer[1].subgridspec(1, 2, wspace=0.3)
+    sc_axes = [fig.add_subplot(gs_bot[0, 0]), fig.add_subplot(gs_bot[0, 1])]
+
+    # ---- Heatmap with dendrogram ----
+    dn = hierarchy.dendrogram(Z, ax=ax_d, orientation='top', no_labels=True,
+                              color_threshold=0, above_threshold_color='black')
+    order = dn['leaves']
+    ax_d.set_xlim(0, 10 * n)   # leaf k sits at 10 * k + 5
+    ax_d.axis('off')
+
+    rmat = rmat[np.ix_(order, order)]
+    pmat = pmat[np.ix_(order, order)]
+    hcols = [cols[k] for k in order]
+
+    cmap = plt.cm.RdBu_r.copy()
+    cmap.set_bad('0.92')   # missing pairs
+    im = ax.imshow(np.ma.masked_invalid(rmat), cmap=cmap, vmin=-1, vmax=1,
+                   aspect='auto')   # auto keeps cells aligned with the dendrogram
+
+    for i in range(n):
+        for j in range(n):
+            if np.isnan(rmat[i, j]):
+                continue
+            sig = pmat[i, j] < 0.05
+            ax.text(j, i, f'{rmat[i, j]:.2f}', ha='center', va='center',
+                    fontsize=9, fontweight='bold' if sig else 'normal',
+                    color='white' if abs(rmat[i, j]) > 0.6 else 'black')
+            if sig:
+                ax.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False,
+                                       edgecolor='black', lw=2.2, zorder=3))
+
+    ax.set_xticks(range(n))
+    ax.set_yticks(range(n))
+    ax.set_xticklabels(hcols, rotation=45, ha='right')
+    ax.set_yticklabels(hcols)
+    ax.set_xticks(np.arange(-0.5, n, 1), minor=True)
+    ax.set_yticks(np.arange(-0.5, n, 1), minor=True)
+    ax.grid(which='minor', color='white', lw=1)
+    ax.tick_params(which='minor', length=0)
+
+    cb = fig.colorbar(im, cax=ax_c)
+    cb.set_label(f'{method.capitalize()} correlation coefficient')
+
+    # ---- Scatter plots ----
+    for sax, (xcol, xlabel, ycol, ylabel) in zip(sc_axes, scatter_panels):
+
+        # Subjects with both values for this panel
+        panel = {name: t[[xcol, ycol]].dropna() for name, t in tables.items()}
+
+        for name, t in panel.items():
+            sax.scatter(t[xcol], t[ycol], marker=markers[name], color=colors[name],
+                        s=60, edgecolor='white', linewidth=0.5, label=name,
+                        zorder=3)
+
+        # Pooled correlation and straight-line fit over all studies
+        x = np.concatenate([t[xcol].values for t in panel.values()])
+        y = np.concatenate([t[ycol].values for t in panel.values()])
+        r_s, p_s = stats.pearsonr(x, y)
+        slope, intercept = np.polyfit(x, y, 1)
+        xx = np.array([x.min(), x.max()])
+        if p_s < 0.05:
+            sax.plot(xx, slope * xx + intercept, color='black', lw=1.2, zorder=2)
+
+        ptxt = 'p < 0.001' if p_s < 0.001 else f'p = {p_s:.3f}'
+        sax.text(0.04, 0.96, f'r = {r_s:.2f}, {ptxt}\nn = {len(x)}',
+                 transform=sax.transAxes, ha='left', va='top', fontsize=9)
+
+        sax.axhline(0, color='gray', lw=0.8, ls='--')
+        sax.axvline(0, color='gray', lw=0.8, ls='--')
+        sax.set_xlabel(xlabel)
+        sax.set_ylabel(ylabel)
+
+    sc_axes[0].legend(loc='lower right', fontsize=9)
+
+    os.makedirs(outputdir, exist_ok=True)
+    plt.savefig(os.path.join(outputdir, filename), dpi=150, bbox_inches='tight')
+    plt.close()
+    return pd.DataFrame(rmat, index=hcols, columns=hcols)
+
+def effects_correlation_heatmap(human_csv, outputdir, filename, method='pearson',
+                                linkage='average'):
+    """Clustered correlation matrix between all effect sizes, pooled over studies.
+
+    Effects are (parameter 2 - parameter 1) per subject. Variables are ordered by
+    hierarchical clustering on 1 - |r|. Significant correlations (p < 0.05) are
+    boxed. method: 'pearson' or 'spearman'.
+    """
+    studies = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    # Model parameters from human_csv: (label, parameter 2, parameter 1, scale)
+    model_diffs = [
+        ('k_e2h', 'ki_2_e2h', 'k_1_e2h', 6000),
+        ('k_h2b', 'k_2_h2b', 'k_1_h2b', 6000),
+        ('AUC', 'AUCC_2', 'AUCC_1', 1000),
+        ('RE', 'RE_2', 'RE_1', 100),
+    ]
+    # Lab values from the dmr files: (label, parameter name)
+    lfts = [('Bilirubin', 'Bil'), ('Albumin', 'Alb'), ('ALT', 'ALT'), ('ALP', 'ALP')]
+    lab_names = [f'{par}({v})' for _, par in lfts for v in (0, 1)]
+
+    test = stats.spearmanr if method == 'spearman' else stats.pearsonr
+
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+
+    # One table of effects per study, then pooled
+    frames = []
+    for name, study in studies.items():
+        human = human_all.xs(study, level='study')
+
+        data = pydmr.read(dc.fetch(study))['pars']
+        df = pd.DataFrame(
+            [(s, st, p, v) for (s, st, p), v in data.items()],
+            columns=['subject', 'study', 'parameter', 'value'],
+        )
+        sub = df[(df.study == 'drug') & (df.parameter.isin(lab_names))].copy()
+        sub['value'] = pd.to_numeric(sub['value'], errors='coerce')
+        wide = sub.pivot_table(index='subject', columns='parameter', values='value')
+
+        t = pd.DataFrame({
+            lab: scale * (human[p2] - human[p1]).astype(float)
+            for lab, p2, p1, scale in model_diffs
+        })
+        for lab, par in lfts:
+            t[lab] = wide[f'{par}(1)'] - wide[f'{par}(0)']
+        frames.append(t)
+
+    effects = pd.concat(frames, keys=list(studies))
+    cols = list(effects.columns)
+    n = len(cols)
+
+    # Pairwise correlations on subjects with both values
+    r = np.full((n, n), np.nan)
+    p = np.full((n, n), np.nan)
+    for i, a in enumerate(cols):
+        for j, b in enumerate(cols):
+            if i == j:
+                r[i, j] = 1.0
+                continue
+            pair = effects[[a, b]].dropna()
+            if len(pair) >= 3:
+                res = test(pair[a], pair[b])
+                r[i, j], p[i, j] = res[0], res[1]
+
+    # Hierarchical clustering on the distance 1 - |r|
+    dist = 1 - np.abs(np.nan_to_num(r, nan=0.0))
+    dist = (dist + dist.T) / 2
+    np.fill_diagonal(dist, 0)
+    Z = hierarchy.linkage(squareform(dist, checks=False), method=linkage)
+
+    # Layout: dendrogram on top, heatmap below, colorbar on the right
+    fig = plt.figure(figsize=(7.5, 7))
+    gs = fig.add_gridspec(2, 2, width_ratios=[1, 0.04], height_ratios=[0.2, 1],
+                          hspace=0.02, wspace=0.05)
+    ax_d = fig.add_subplot(gs[0, 0])
+    ax = fig.add_subplot(gs[1, 0])
+    ax_c = fig.add_subplot(gs[1, 1])
+
+    dn = hierarchy.dendrogram(Z, ax=ax_d, orientation='top', no_labels=True,
+                              color_threshold=0, above_threshold_color='black')
+    order = dn['leaves']
+    ax_d.set_xlim(0, 10 * n)   # leaf k sits at 10 * k + 5
+    ax_d.axis('off')
+
+    # Reorder the matrix by the dendrogram leaves
+    r = r[np.ix_(order, order)]
+    p = p[np.ix_(order, order)]
+    cols = [cols[k] for k in order]
+
+    cmap = plt.cm.RdBu_r.copy()
+    cmap.set_bad('0.92')   # diagonal and missing pairs
+    im = ax.imshow(np.ma.masked_invalid(r), cmap=cmap, vmin=-1, vmax=1,
+                   aspect='auto')   # auto keeps the cells aligned with the dendrogram
+
+    for i in range(n):
+        for j in range(n):
+            if np.isnan(r[i, j]):
+                continue
+            sig = p[i, j] < 0.05
+            ax.text(j, i, f'{r[i, j]:.2f}', ha='center', va='center',
+                    fontsize=9, fontweight='bold' if sig else 'normal',
+                    color='white' if abs(r[i, j]) > 0.6 else 'black')
+            if sig:
+                ax.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False,
+                                       edgecolor='black', lw=2.2, zorder=3))
+
+    ax.set_xticks(range(n))
+    ax.set_yticks(range(n))
+    ax.set_xticklabels(cols, rotation=45, ha='right')
+    ax.set_yticklabels(cols)
+    ax.set_xticks(np.arange(-0.5, n, 1), minor=True)
+    ax.set_yticks(np.arange(-0.5, n, 1), minor=True)
+    ax.grid(which='minor', color='white', lw=1)
+    ax.tick_params(which='minor', length=0)
+
+    cb = fig.colorbar(im, cax=ax_c)
+    cb.set_label(f'{method.capitalize()} correlation coefficient')
+
+    os.makedirs(outputdir, exist_ok=True)
+    plt.savefig(os.path.join(outputdir, filename), dpi=150, bbox_inches='tight')
+    plt.close()
+    return pd.DataFrame(r, index=cols, columns=cols)
+
+def best_lft_vs_model_scatter(human_csv, outputdir, filename):
+    studies = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Cyclosporine': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    markers = {'Rifampicin': 'o', 'Cyclosporine': 's', 'Metformin': '^'}
+    colors = {'Rifampicin': 'tab:blue', 'Cyclosporine': 'tab:orange',
+              'Metformin': 'tab:green'}
+
+    # (label, parameter 2, parameter 1): y = parameter 2 - parameter 1
+    model_diffs = [
+        ('k_h2e', 'ki_2_e2h', 'k_1_e2h'),
+        ('k_h2b', 'k_2_h2b', 'k_1_h2b'),
+    ]
+    k_scale = 6000
+
+    # One entry per panel: (lab column, x label, model column on the y-axis)
+    panels = [
+        ('Bil', 'Bilirubin effect (umol/L)', 'k_h2e'),
+        ('ALP', 'ALP effect (U/L)', 'k_h2b'),
+    ]
+    lab_names = [f'{par}({v})' for par in ('Bil', 'ALP') for v in (0, 1)]
+
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+
+    # One table per study: lab differences and the two model differences
+    tables = {}
+    for name, study in studies.items():
+        human = human_all.xs(study, level='study')
+
+        data = pydmr.read(dc.fetch(study))['pars']
+        df = pd.DataFrame(
+            [(s, st, p, v) for (s, st, p), v in data.items()],
+            columns=['subject', 'study', 'parameter', 'value'],
+        )
+        sub = df[(df.study == 'drug') & (df.parameter.isin(lab_names))].copy()
+        sub['value'] = pd.to_numeric(sub['value'], errors='coerce')
+        wide = sub.pivot_table(index='subject', columns='parameter', values='value')
+
+        t = pd.DataFrame({
+            'Bil': wide['Bil(1)'] - wide['Bil(0)'],
+            'ALP': wide['ALP(1)'] - wide['ALP(0)'],
+        })
+        for lab, p2, p1 in model_diffs:
+            t[lab] = k_scale * (human[p2] - human[p1]).astype(float)
+        tables[name] = t   # joined on subject; missing values dropped per panel
+
+    fig, axes = plt.subplots(1, 2, figsize=(9, 4.2))
+
+    for ax, (xcol, xlabel, ycol) in zip(axes, panels):
+
+        # Subjects with both values for this panel
+        panel = {name: t[[xcol, ycol]].dropna() for name, t in tables.items()}
+
+        for name, t in panel.items():
+            ax.scatter(t[xcol], t[ycol], marker=markers[name], color=colors[name],
+                       s=60, edgecolor='white', linewidth=0.5, label=name, zorder=3)
+
+        # Pooled correlation and straight-line fit over all studies
+        x = np.concatenate([t[xcol].values for t in panel.values()])
+        y = np.concatenate([t[ycol].values for t in panel.values()])
+        r, p = stats.pearsonr(x, y)
+        slope, intercept = np.polyfit(x, y, 1)
+        xx = np.array([x.min(), x.max()])
+        if p < 0.05:
+            ax.plot(xx, slope * xx + intercept, color='black', lw=1.2, zorder=2)
+
+        ptxt = 'p < 0.001' if p < 0.001 else f'p = {p:.3f}'
+        ax.text(0.04, 0.96, f'r = {r:.2f}, {ptxt}\nn = {len(x)}',
+                transform=ax.transAxes, ha='left', va='top', fontsize=9)
+
+        ax.axhline(0, color='gray', lw=0.8, ls='--')
+        ax.axvline(0, color='gray', lw=0.8, ls='--')
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel(f'{ycol} effect (mL/min/100cm3)')
+
+    axes[0].legend(loc='lower right', fontsize=9)
+
+    fig.tight_layout()
+    os.makedirs(outputdir, exist_ok=True)
+    plt.savefig(os.path.join(outputdir, filename), dpi=150)
+    plt.close()
 
 
 
-def bilirubin_vs_model_scatter(human_csv, outputdir, filename):
+def lft_vs_model_scatter(human_csv, outputdir, filename):
     studies = {
         'Rifampicin': 'tristan_humans_healthy_rifampicin',
         'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
@@ -1507,9 +2017,18 @@ def bilirubin_vs_model_scatter(human_csv, outputdir, filename):
     ]
     k_scale = 6000
 
+    # One entry per row: (parameter name, label, units)
+    lfts = [
+        ('Bil', 'Bilirubin', 'umol/L'),
+        ('Alb', 'Albumin', 'g/L'),
+        ('ALT', 'ALT', 'U/L'),
+        ('ALP', 'ALP', 'U/L'),
+    ]
+    lab_names = [f'{par}({v})' for par, _, _ in lfts for v in (0, 1)]
+
     human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
 
-    # One table per study: bilirubin difference and the two model differences
+    # One table per study: LFT differences and the two model differences
     tables = {}
     for name, study in studies.items():
         human = human_all.xs(study, level='study')
@@ -1519,41 +2038,51 @@ def bilirubin_vs_model_scatter(human_csv, outputdir, filename):
             [(s, st, p, v) for (s, st, p), v in data.items()],
             columns=['subject', 'study', 'parameter', 'value'],
         )
-        sub = df[(df.study == 'drug') & (df.parameter.isin(['Bil(0)', 'Bil(1)']))].copy()
+        sub = df[(df.study == 'drug') & (df.parameter.isin(lab_names))].copy()
         sub['value'] = pd.to_numeric(sub['value'], errors='coerce')
         wide = sub.pivot_table(index='subject', columns='parameter', values='value')
 
-        t = pd.DataFrame({'bil': wide['Bil(1)'] - wide['Bil(0)']})
+        t = pd.DataFrame({par: wide[f'{par}(1)'] - wide[f'{par}(0)']
+                          for par, _, _ in lfts})
         for lab, p2, p1 in model_diffs:
             t[lab] = k_scale * (human[p2] - human[p1]).astype(float)
-        tables[name] = t.dropna()   # inner match on subject
+        tables[name] = t   # joined on subject; missing values dropped per panel
 
-    fig, axes = plt.subplots(1, 2, figsize=(9, 4.2))
+    fig, axes = plt.subplots(len(lfts), len(model_diffs), sharey='col',
+                             figsize=(9, 3.8 * len(lfts)))
 
-    for ax, (lab, _, _) in zip(axes, model_diffs):
-        for name, t in tables.items():
-            ax.scatter(t['bil'], t[lab], marker=markers[name], color=colors[name],
-                       s=60, edgecolor='white', linewidth=0.5, label=name, zorder=3)
+    for i, (par, xname, unit) in enumerate(lfts):
+        for j, (lab, _, _) in enumerate(model_diffs):
+            ax = axes[i, j]
 
-        # Pooled correlation and straight-line fit over all studies
-        x = np.concatenate([t['bil'].values for t in tables.values()])
-        y = np.concatenate([t[lab].values for t in tables.values()])
-        r, p = stats.pearsonr(x, y)
-        slope, intercept = np.polyfit(x, y, 1)
-        xx = np.array([x.min(), x.max()])
-        if p < 0.05:
-            ax.plot(xx, slope * xx + intercept, color='black', lw=1.2, zorder=2)
+            # Subjects with both values for this panel
+            panel = {name: t[[par, lab]].dropna() for name, t in tables.items()}
 
-        ptxt = 'p < 0.001' if p < 0.001 else f'p = {p:.3f}'
-        ax.text(0.04, 0.96, f'r = {r:.2f}, {ptxt}\nn = {len(x)}',
-                transform=ax.transAxes, ha='left', va='top', fontsize=9)
+            for name, t in panel.items():
+                ax.scatter(t[par], t[lab], marker=markers[name],
+                           color=colors[name], s=60, edgecolor='white',
+                           linewidth=0.5, label=name, zorder=3)
 
-        ax.axhline(0, color='gray', lw=0.8, ls='--')
-        ax.axvline(0, color='gray', lw=0.8, ls='--')
-        ax.set_xlabel('Bilirubin effect (umol/L)')
-        ax.set_ylabel(f'{lab} effect (mL/min/100cm3)')
+            # Pooled correlation and straight-line fit over all studies
+            x = np.concatenate([t[par].values for t in panel.values()])
+            y = np.concatenate([t[lab].values for t in panel.values()])
+            r, p = stats.pearsonr(x, y)
+            slope, intercept = np.polyfit(x, y, 1)
+            xx = np.array([x.min(), x.max()])
+            if p < 0.05:
+                ax.plot(xx, slope * xx + intercept, color='black', lw=1.2,
+                        zorder=2)
 
-    axes[0].legend(loc='lower right', fontsize=9)
+            ptxt = 'p < 0.001' if p < 0.001 else f'p = {p:.3f}'
+            ax.text(0.04, 0.96, f'r = {r:.2f}, {ptxt}\nn = {len(x)}',
+                    transform=ax.transAxes, ha='left', va='top', fontsize=9)
+
+            ax.axhline(0, color='gray', lw=0.8, ls='--')
+            ax.axvline(0, color='gray', lw=0.8, ls='--')
+            ax.set_xlabel(f'{xname} effect ({unit})')
+            ax.set_ylabel(f'{lab} effect (mL/min/100cm3)')
+
+    axes[0, 0].legend(loc='lower right', fontsize=9)
 
     fig.tight_layout()
     os.makedirs(outputdir, exist_ok=True)
@@ -1571,46 +2100,58 @@ def uptake_vs_excretion_scatter(human_csv, outputdir, filename):
     colors = {'Rifampicin': 'tab:blue', 'Ciclosporin': 'tab:orange',
               'Metformin': 'tab:green'}
 
-    # (parameter 2, parameter 1): effect = parameter 2 - parameter 1
-    x_pars = ('ki_2_e2h', 'k_1_e2h')   # k_e2h effect (x-axis)
-    y_pars = ('k_2_h2b', 'k_1_h2b')    # k_h2b effect (y-axis)
+    # y-axis, shared by all panels: (parameter 2, parameter 1), effect = p2 - p1
+    y_pars = ('k_2_h2b', 'k_1_h2b')    # k_h2b effect
     k_scale = 6000
+
+    # One entry per panel: (parameter 2, parameter 1, scale, x label)
+    x_defs = [
+        ('ki_2_e2h', 'k_1_e2h', 6000, 'k_e2h effect (mL/min/100cm3)'),
+        ('AUCC_2', 'AUCC_1', 1000, 'AUC effect (mM*sec)'),
+        ('RE_2', 'RE_1', 100, 'RE effect (%)'),
+    ]
 
     human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
 
-    tables = {}
-    for name, study in studies.items():
-        human = human_all.xs(study, level='study')
-        t = pd.DataFrame({
-            'x': k_scale * (human[x_pars[0]] - human[x_pars[1]]).astype(float),
-            'y': k_scale * (human[y_pars[0]] - human[y_pars[1]]).astype(float),
-        })
-        tables[name] = t.dropna()
+    fig, axes = plt.subplots(1, len(x_defs), sharey=True,
+                             figsize=(4.2 * len(x_defs), 4.5))
 
-    fig, ax = plt.subplots(figsize=(5, 4.5))
+    for pi, (ax, (p2, p1, scale, xlabel)) in enumerate(zip(axes, x_defs)):
 
-    for name, t in tables.items():
-        ax.scatter(t['x'], t['y'], marker=markers[name], color=colors[name],
-                   s=60, edgecolor='white', linewidth=0.5, label=name, zorder=3)
+        # One table per study: x effect and k_h2b effect
+        tables = {}
+        for name, study in studies.items():
+            human = human_all.xs(study, level='study')
+            t = pd.DataFrame({
+                'x': scale * (human[p2] - human[p1]).astype(float),
+                'y': k_scale * (human[y_pars[0]] - human[y_pars[1]]).astype(float),
+            })
+            tables[name] = t.dropna()
 
-    # Pooled correlation and straight-line fit over all studies
-    x = np.concatenate([t['x'].values for t in tables.values()])
-    y = np.concatenate([t['y'].values for t in tables.values()])
-    r, p = stats.pearsonr(x, y)
-    slope, intercept = np.polyfit(x, y, 1)
-    xx = np.array([x.min(), x.max()])
-    if p < 0.05:
-        ax.plot(xx, slope * xx + intercept, color='black', lw=1.2, zorder=2)
+        for name, t in tables.items():
+            ax.scatter(t['x'], t['y'], marker=markers[name], color=colors[name],
+                       s=60, edgecolor='white', linewidth=0.5, label=name, zorder=3)
 
-    ptxt = 'p < 0.001' if p < 0.001 else f'p = {p:.3f}'
-    ax.text(0.04, 0.96, f'r = {r:.2f}, {ptxt}\nn = {len(x)}',
-            transform=ax.transAxes, ha='left', va='top', fontsize=9)
+        # Pooled correlation and straight-line fit over all studies
+        x = np.concatenate([t['x'].values for t in tables.values()])
+        y = np.concatenate([t['y'].values for t in tables.values()])
+        r, p = stats.pearsonr(x, y)
+        slope, intercept = np.polyfit(x, y, 1)
+        xx = np.array([x.min(), x.max()])
+        if p < 0.05:
+            ax.plot(xx, slope * xx + intercept, color='black', lw=1.2, zorder=2)
 
-    ax.axhline(0, color='gray', lw=0.8, ls='--')
-    ax.axvline(0, color='gray', lw=0.8, ls='--')
-    ax.set_xlabel('k_e2h effect (mL/min/100cm3)')
-    ax.set_ylabel('k_h2b effect (mL/min/100cm3)')
-    ax.legend(loc='lower right', fontsize=9)
+        ptxt = 'p < 0.001' if p < 0.001 else f'p = {p:.3f}'
+        ax.text(0.04, 0.96, f'r = {r:.2f}, {ptxt}\nn = {len(x)}',
+                transform=ax.transAxes, ha='left', va='top', fontsize=9)
+
+        ax.axhline(0, color='gray', lw=0.8, ls='--')
+        ax.axvline(0, color='gray', lw=0.8, ls='--')
+        ax.set_xlabel(xlabel)
+        if pi == 0:
+            ax.set_ylabel('k_h2b effect (mL/min/100cm3)')
+
+    axes[0].legend(loc='lower right', fontsize=9)
 
     fig.tight_layout()
     os.makedirs(outputdir, exist_ok=True)
@@ -1618,8 +2159,130 @@ def uptake_vs_excretion_scatter(human_csv, outputdir, filename):
     plt.close()
 
 
+def k_combined_figure(human_csv, outputdir, filename):
+    studies = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Cyclosporine': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    # Line plot rows: (label, parameter before, parameter after)
+    line_rows = [
+        ('k_e2h', 'k_1_e2h', 'ki_2_e2h'),
+        ('k_h2b', 'k_1_h2b', 'k_2_h2b'),
+    ]
+    k_scale = 6000   # to mL/min/100cm3
+    ylims = [(0, 40), (0, 4)]   # per line-plot row: k_e2h, k_h2b
 
+    # Box plot effects: (label, parameter 2, parameter 1), effect = (p2 - p1) / p1, in %
+    effects_def = [
+        ('k_e2h', 'ki_2_e2h', 'k_1_e2h'),
+        ('k_h2b', 'k_2_h2b', 'k_1_h2b'),
+    ]
 
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+    humans = {name: human_all.xs(study, level='study')
+              for name, study in studies.items()}
+
+    # Relative effects per study, and a common y-range for the box plot row
+    tables = {}
+    for name, human in humans.items():
+        tables[name] = pd.DataFrame({
+            lab: 100 * (human[p2] - human[p1]).astype(float) / human[p1].astype(float)
+            for lab, p2, p1 in effects_def
+        })
+    allvals = np.concatenate([t.values.ravel() for t in tables.values()])
+    allvals = allvals[~np.isnan(allvals)]
+
+    ymin, ymax = allvals.min(), allvals.max()
+    y_floor = min(ymin, -100)          # text goes below this level
+    rng_y = ymax - y_floor
+    y_br_box = ymax + 0.06 * rng_y     # bracket level
+    tick_box = 0.02 * rng_y            # bracket end height
+
+    nr = len(line_rows) + 1            # line plot rows + box plot row
+    fig, axes = plt.subplots(nr, len(studies), sharey='row',
+                             figsize=(3.0 * len(studies) + 1, 3.6 * nr))
+    rng = np.random.default_rng(0)
+
+    for j, (name, study) in enumerate(studies.items()):
+        human = humans[name]
+
+        # One color per subject within each column, shared by all rows
+        subjects = sorted(human.index)
+        cmap = plt.cm.tab20 if len(subjects) > 10 else plt.cm.tab10
+        subject_color = {s: cmap(k % cmap.N) for k, s in enumerate(subjects)}
+
+        # ---- Rows 1-2: before/after line plots ----
+        for i, (lab, p_before, p_after) in enumerate(line_rows):
+            ax = axes[i + 1, j]
+            t = pd.DataFrame({
+                'control': k_scale * human[p_before].astype(float),
+                'treatment': k_scale * human[p_after].astype(float),
+            }).dropna()   # keep subjects with both values
+
+            # Color-coded line per subject, symbol at each end
+            for s, row in t.iterrows():
+                ax.plot([0, 1], [row['control'], row['treatment']], '-o',
+                        color=subject_color[s], lw=1.2, ms=6,
+                        markeredgecolor='white', markeredgewidth=0.5)
+
+            # Fixed y-range per row; bracket and p-value above the data
+            y0, y1 = ylims[i]
+            ax.set_ylim(y0, y1)
+            ax.set_xticks([0, 1])
+            ax.set_xticklabels(['Control', 'Treatment'])
+            ax.set_xlim(-0.3, 1.3)
+            # if i == 0:
+            #     ax.set_title(name, fontweight='bold')
+            if j == 0:
+                ax.set_ylabel(f'{lab} (mL/min/100cm3)')
+
+        # ---- Row 3: box plots of the relative effects ----
+        ax = axes[0, j]
+        t = tables[name]
+
+        for i, lab in enumerate(t.columns):
+            vals = t[lab].dropna()
+            ax.boxplot(vals, positions=[i], widths=0.5, showfliers=False,
+                       medianprops=dict(color='black'))
+            x = i + rng.uniform(-0.12, 0.12, len(vals))
+            ax.scatter(x, vals.values,
+                       color=[subject_color[s] for s in vals.index],
+                       s=40, zorder=3, edgecolor='white', linewidth=0.5)
+
+            # One-sample t-test: is the mean effect different from zero?
+            p0 = stats.ttest_1samp(vals, 0).pvalue
+            p0txt = 'p < 0.001' if p0 < 0.001 else f'p = {p0:.3f}'
+            ax.text(i, y_floor - 0.03 * rng_y, p0txt, ha='center', va='top',
+                    fontsize=9)
+
+        # Paired t-test between the two effects (same subjects)
+        pair = t.dropna()
+        p = stats.ttest_rel(pair.iloc[:, 0], pair.iloc[:, 1]).pvalue
+        ptxt = 'p < 0.001' if p < 0.001 else f'p = {p:.3f}'
+
+        # Bracket spanning the two boxes, p-value above it
+        ax.plot([0, 0, 1, 1],
+                [y_br_box - tick_box, y_br_box, y_br_box, y_br_box - tick_box],
+                color='black', lw=0.8, clip_on=False)
+        ax.text(0.5, y_br_box + 0.5 * tick_box, ptxt, ha='center', va='bottom',
+                fontsize=9)
+
+        ax.axhline(0, color='gray', lw=0.8, ls='--')
+        ax.axhline(-100, color='gray', lw=0.8, ls='--')
+        ax.set_xticks(range(len(t.columns)))
+        ax.set_xticklabels(t.columns)
+        ax.set_xlim(-0.6, 1.6)
+        ax.set_title(name, fontweight='bold', pad=18)
+
+    # Shared y-limits for the box plot row (shared across the row)
+    axes[0, 0].set_ylim(y_floor - 0.12 * rng_y, y_br_box + 0.12 * rng_y)
+    axes[0, 0].set_ylabel('Effect size (%)')
+
+    fig.tight_layout()
+    os.makedirs(outputdir, exist_ok=True)
+    plt.savefig(os.path.join(outputdir, filename), dpi=150)
+    plt.close()
 
 def k_before_after_lineplot(human_csv, outputdir, filename):
     studies = {
@@ -1655,31 +2318,11 @@ def k_before_after_lineplot(human_csv, outputdir, filename):
                 'after': k_scale * human[p_after].astype(float),
             }).dropna()   # keep subjects with both values
 
-
-            # Thin gray lines for individual subjects
+            # Color-coded line per subject, symbol at each end
             for s, row in t.iterrows():
                 ax.plot([0, 1], [row['before'], row['after']], '-o',
-                        color='0.6', lw=0.8, ms=3, alpha=0.7,
-                        zorder=5, markeredgewidth=0)
-
-            # Filled boxes, drawn over the gray subject lines
-            bp = ax.boxplot([t['before'], t['after']], positions=[0, 1],
-                            widths=0.45, showfliers=False, patch_artist=True,
-                            boxprops=dict(color='0.25', lw=1.2),
-                            whiskerprops=dict(color='0.25', lw=1.2),
-                            capprops=dict(color='0.25', lw=1.2),
-                            medianprops=dict(color='black', lw=1.8))
-            for patch, fc in zip(bp['boxes'], ['#cfe0f1', '#7fa8d1']):
-                patch.set_facecolor(fc)
-                patch.set_alpha(0.9)
-                patch.set_zorder(3)
-            for k in ('medians', 'whiskers', 'caps'):
-                for artist in bp[k]:
-                    artist.set_zorder(4)
-
-
-            ax.plot([0, 1], [t['before'].mean(), t['after'].mean()], '-D',
-                    color='black', lw=2, ms=6, zorder=5)
+                        color=subject_color[s], lw=1.2, ms=6,
+                        markeredgecolor='white', markeredgewidth=0.5)
 
             # Paired t-test: before vs after (same subjects)
             p = stats.ttest_rel(t['before'], t['after']).pvalue
@@ -1708,7 +2351,6 @@ def k_before_after_lineplot(human_csv, outputdir, filename):
     os.makedirs(outputdir, exist_ok=True)
     plt.savefig(os.path.join(outputdir, filename), dpi=150)
     plt.close()
-
 
 
 def k_effects_boxplot_3studies(human_csv, outputdir, filename):

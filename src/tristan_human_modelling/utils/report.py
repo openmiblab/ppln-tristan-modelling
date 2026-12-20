@@ -24,30 +24,72 @@ def volunteer_study(
         subject = subject,
     )
 
-    doc.chapter('Primary outcomes')
+    doc.chapter('Results')
 
-    fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_uptake_vs_excretion_effects.png')
-    caption = f"Drug effect size in human volunteers."
-    doc.figure(fig, caption=caption)
+    doc.section('Tables')
 
-    fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_before_vs_after_lineplots.png')
+    file = os.path.join(resultspath, 'stage_5_tables', 'scans_2', 'controls_summary.csv')
+    caption = f"Data (mean and standard deviation) from the screening visit comparing demographics and liver / kidney function tests between populations (one way ANOVA). "
+    doc.table(file, caption=caption, align='l')
+
+    doc.clearpage()
+
+    file = os.path.join(resultspath, 'stage_5_tables', 'scans_2', 'controls_all_results_combined.csv')
+    caption = f"Comparison of functional measurements and effect size at peak inhibition. Data show mean (95% CI on the mean) and a p-value testing if the mean effect size is non-zero (one sample t-test)."
+    doc.table(file, caption=caption, align='l')
+
+    doc.section('Figures', clearpage=True)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'primary_outcomes.png')
     caption = f"Drug effects in human volunteers"
     doc.figure(fig, caption=caption)
+
+    doc.clearpage()
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_effects_correlations.png')
+    caption = f"Gadoxetate uptake, concentration or signal enhancement do not predict gadoxetate excretion"
+    doc.figure(fig, caption=caption)
+
+    # fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_effects_heatmap.png')
+    # caption = f"Gadoxetate uptake, concentration or signal enhancement do not predict gadoxetate excretion"
+    # doc.figure(fig, caption=caption)
+
+    # fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_reference_effects_scatter_best_lft.png')
+    # caption = f"LFTs does not predict gadoxetate uptake or excretion"
+    # doc.figure(fig, caption=caption)
+
+    doc.clearpage()
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'traffic_light.png')
+    caption = f"Drug effects on rat livers do not predict drug effects on human livers. Inhibition of excretion is worse in humans than in rats, suggesting that preclinical toxicology could underestimate the risk of liver injury."
+    doc.figure(fig, caption=caption)
+
+    doc.clearpage()
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'diurnal_variation.png')
+    caption = f"Recovery of gadoxetate uptake over the duration of the visit. "
+    doc.figure(fig, caption=caption)
+
+    doc.chapter('Optional results')
+
+    doc.section('Tables')
+
+    file = os.path.join(resultspath, 'stage_5_tables', 'scans_2', 'controls_visit_comparison.csv')
+    caption = f"Comparison of liver function tests (mean and standard deviation) at the start of each visit, confirming similar liver function at each visit (paired t-test)."
+    doc.table(file, caption=caption, align='l')
+
+    file = os.path.join(resultspath, 'stage_5_tables', 'scans_2', 'diurnal_variation_gadoxetate_results.csv')
+    caption = f"Change in gadoxetate uptake over the duration of the visit. Data show mean (95% CI on the mean) and a p-value testing if the mean effect size is non-zero."
+    doc.table(file, caption=caption, align='l')
+
+    doc.section('Figures', clearpage=True)
 
     fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_reference_effects.png')
     caption = f"Drug effects in human volunteers: comparison to LFTs"
     doc.figure(fig, width='4in', caption=caption)
 
-    fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_reference_effects_scatter.png')
-    caption = f"Bilirubin does not predict gadoxetate uptake or excretion"
-    doc.figure(fig, caption=caption)
-
     fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_uptake_vs_excretion_effects_scatter.png')
-    caption = f"Gadoxetate uptake does not predict gadoxetate excretion"
-    doc.figure(fig, width='3in', caption=caption)
-
-    fig = os.path.join(resultspath, 'stage_6_figs', 'traffic_light_reduced.png')
-    caption = f"Drug effects on rat livers do not predict drug effects on human livers. Inhibition of excretion is worse in humans than in rats, suggesting that preclinical toxicology could underestimate the risk of liver injury."
+    caption = f"Gadoxetate uptake, concentration or signal enhancement do not predict gadoxetate excretion"
     doc.figure(fig, caption=caption)
 
 

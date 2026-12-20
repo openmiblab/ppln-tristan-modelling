@@ -21,14 +21,17 @@ def run(build, logfile):
     figs.plot_traffic_light_humans_rats(human_csv, rat_csv, dir_output, 'traffic_light.png')
     figs.plot_traffic_light_humans_rats_short(human_csv, rat_csv, dir_output, 'traffic_light_reduced.png')
 
+    figs.k_combined_figure(human_csv, dir_output, 'primary_outcomes.png')
     figs.k_before_after_lineplot(human_csv, dir_output, 'volunteers_before_vs_after_lineplots.png')
     figs.k_effects_boxplot_3studies(human_csv, dir_output, 'volunteers_uptake_vs_excretion_effects.png')
     figs.volunteers_reference_effects_boxplot(human_csv, dir_output, 'volunteers_reference_effects.png')
-    figs.bilirubin_vs_model_scatter(human_csv, dir_output, 'volunteers_reference_effects_scatter.png')
+    figs.effects_correlations(human_csv, dir_output, 'volunteers_effects_correlations.png')
+    figs.effects_correlation_heatmap(human_csv, dir_output, 'volunteers_effects_heatmap.png')
+    figs.best_lft_vs_model_scatter(human_csv, dir_output, 'volunteers_reference_effects_scatter_best_lft.png')
+    figs.lft_vs_model_scatter(human_csv, dir_output, 'volunteers_reference_effects_scatter.png')
     figs.uptake_vs_excretion_scatter(human_csv, dir_output, 'volunteers_uptake_vs_excretion_effects_scatter.png')
     figs.plot_three_drugs_traffic_light(human_csv, dir_output, 'three_drugs_traffic_light.png')
-
-    return
+    figs.diurnal_k_all_drugs(human_csv, dir_output, 'diurnal_variation.png')
 
 
     # Patient effect size in blood and urine markers
@@ -36,10 +39,10 @@ def run(build, logfile):
     figs.patients_reference_effects(png_file)
 
     png_file = os.path.join(dir_output, 'scans_2', 'single_patient_values.png')
-    figs.lineplot_variable_pairs(csv_file, png_file)
+    figs.lineplot_variable_pairs(human_csv, png_file)
 
     png_file = os.path.join(dir_output, 'scans_2', 'single_patient_values_control.png')
-    figs.lineplot_variable_pairs_controlref(csv_file, png_file)
+    figs.lineplot_variable_pairs_controlref(human_csv, png_file)
 
 
     for scans in [[1], [1,2]]:

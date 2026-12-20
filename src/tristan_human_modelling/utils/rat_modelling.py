@@ -21,7 +21,7 @@ def get_data(study, subject, visit):
 
     # --- Constants
     const = {
-        'ci_li': dc.tristan_rat(t, BAT=data['BAT'], duration=data['duration']),
+        'ci_li': dc.aif_tristan_rat(t, BAT=data['BAT'], duration=data['duration']),
         'dt': dt,
         'H': 0.418, 
         'k_e2h': 0.0147,
@@ -41,7 +41,7 @@ def compute_all_results(dir_output, filename, project = 'tristan_rats_healthy_si
     csv_file = os.path.join(dir_output, filename)
 
     # --- Configure the model
-    liver = dc.InverseLiver(kinetics='1I-IC-HF', calibrate=True)
+    liver = dc.InverseLiver().set({'kinetics':'1I-IC-HF', 'calibrate':True})
 
     # --- Fit all datasets and save results in a list
     records = []
@@ -51,13 +51,13 @@ def compute_all_results(dir_output, filename, project = 'tristan_rats_healthy_si
             for visit in visits:
                 study = Path(file).stem[:-4]
                 inputs = get_data(study, subj, visit)
-                result = liver(inputs) 
+                result = liver.run(inputs) 
 
                 plot_file = os.path.join(plot_path, subj + '.png')
                 liver.plot(inputs, result, fname=plot_file, show=False)
 
                 visit_data = data['pars'][subj][visit]
-                for parameter, value in result['pars'].items():
+                for parameter, value in result['popt'].items():
                     records.append({
                         'subject': subj,
                         'study': visit_data['study'],
@@ -102,7 +102,7 @@ def compute_all_results_whole_body(dir_output, filename, project = 'tristan_rats
     csv_file = os.path.join(dir_output, filename)
 
     # --- Configure the model
-    liver = dc.InverseLiver(kinetics='1I-IC-HF', calibrate=True, input='tristan_rat')
+    liver = dc.InverseLiver().set({'kinetics':'1I-IC-HF', 'calibrate':True, 'input':'tristan_rat'})
 
     # --- Fit all datasets and save results in a list
     records = []
@@ -112,13 +112,13 @@ def compute_all_results_whole_body(dir_output, filename, project = 'tristan_rats
             for visit in visits:
                 study = Path(file).stem[:-4]
                 inputs = get_data_whole_body(study, subj, visit)
-                result = liver(inputs) 
+                result = liver.run(inputs) 
 
                 plot_file = os.path.join(plot_path, subj + '.png')
                 liver.plot(inputs, result, fname=plot_file, show=False)
 
                 visit_data = data['pars'][subj][visit]
-                for parameter, value in result['pars'].items():
+                for parameter, value in result['popt'].items():
                     records.append({
                         'subject': subj,
                         'study': visit_data['study'],

@@ -14,7 +14,26 @@ def run(build, logfile):
     dir_results = os.path.join(build, 'human_modelling', 'stage_3_concatenate')
 
     dir_scans = 'scans_2'
+    table_file = os.path.join(dir_output, dir_scans, 'controls_summary.csv')
+    tables.controls_summary(table_file)
+
+    table_file = os.path.join(dir_output, dir_scans, 'controls_visit_comparison.csv')
+    tables.controls_visit_comparison(table_file)
+
     csv_file = os.path.join(dir_results, dir_scans, 'all_results_vals_wide.csv')
+
+    table_file = os.path.join(dir_output, dir_scans, 'controls_all_results_combined.csv')
+    tables.controls_all_results_combined(csv_file, table_file)
+
+    table_file = os.path.join(dir_output, dir_scans, 'controls_all_results.csv')
+    tables.controls_all_results(table_file)
+
+    table_file = os.path.join(dir_output, dir_scans, 'controls_all_gadoxetate_results.csv')
+    tables.controls_all_gadoxetate_results(csv_file, table_file)
+
+    table_file = os.path.join(dir_output, dir_scans, 'diurnal_variation_gadoxetate_results.csv')
+    tables.diurnal_variations(csv_file, table_file)
+
     table_file = os.path.join(dir_output, dir_scans, 'patients_v_controls_summary.csv')
     tables.patients_v_controls_summary(csv_file, table_file)
 

@@ -16,10 +16,10 @@ PIPELINE = 'human_modelling'
 
 
 def run(build, logfile):
-    #run_one_scan_drug_effect(build, logfile)
-    # run_two_scans_drug_effect(build, logfile)
-    #run_one_scan_controls(build, logfile)
-    #run_two_scan_controls(build, logfile)
+    run_one_scan_drug_effect(build, logfile)
+    run_two_scans_drug_effect(build, logfile)
+    run_one_scan_controls(build, logfile)
+    run_two_scan_controls(build, logfile)
     run_six_drugs_rat_study(build, logfile)
 
 
@@ -91,7 +91,7 @@ def run_one_scan_drug_effect(build, logfile):
     logging.info(f"--- started fitting {len(scans)} scans --- ")
 
     success = Parallel(n_jobs=-1)(delayed(train_subject_one_scan)(subj, data, subjects, dir_results, logfile) for subj in data.keys())
-    # success = [train_subject_one_scan(subj, data, dir_results, logfile) for subj in data.keys()]
+    #success = [train_subject_one_scan(subj, data, subjects, dir_results, logfile) for subj in data.keys()]
 
     logging.info(f"--- finished fitting {len(scans)} scans --- ")
     success = [s for s in success if s is not None]
