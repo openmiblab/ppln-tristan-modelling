@@ -1,10 +1,174 @@
 import os
 from decimal import Decimal
+from itertools import combinations
+
+import numpy as np
 import pandas as pd
 from scipy import stats
 
 import dcmri as dc
 import pydmr
+import pingouin as pg
+
+
+
+
+def controls_drug_comparison(human_csv, outfile, test='welch', correction='holm'):
+    """Test for differences between drugs in the effect on each parameter.
+
+    For every gadoxetate measure and LFT, the per-subject effect
+    (treatment - control) / control, in %, is compared across the three
+    drug groups. The table has one row per parameter, one overall p-value,
+    and one p-value for each pair of drugs.
+
+    Args:
+        human_csv: csv with the gadoxetate measures (as in
+            controls_all_results_combined).
+        outfile: path of the csv file to write.
+        test: 'welch' (Welch's ANOVA overall, Welch's t-test pairwise;
+            no equal-variance assumption, default), 'anova' (one-way ANOVA
+            overall, Student's t-test pairwise) or 'kruskal' (Kruskal-Wallis
+            overall, Mann-Whitney U pairwise; rank-based).
+        correction: 'holm' (default) adjusts the three pairwise p-values of
+            each parameter with the Holm method; None leaves them unadjusted.
+
+    Returns:
+        pd.DataFrame with columns 'parameter', 'p-value' (overall) and one
+        column per pair of drugs.
+    """
+    if test not in ('welch', 'anova', 'kruskal'):
+        raise ValueError("test must be 'welch', 'anova' or 'kruskal'")
+    if correction not in ('holm', None):
+        raise ValueError("correction must be 'holm' or None")
+
+    groups = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    pairs = list(combinations(groups, 2))
+    pair_labels = [f'{a} vs {b}' for a, b in pairs]
+
+    # (label, control column, treatment column, scale)
+    measures = [
+        ('k_e2h (mL/min/100cm3)', 'k_1_e2h', 'ki_2_e2h', 6000),
+        ('k_h2b (mL/min/100cm3)', 'k_1_h2b', 'k_2_h2b', 6000),
+        ('AUC (mM*sec)', 'AUCC_1', 'AUCC_2', 1000),
+        ('RE (%)', 'RE_1', 'RE_2', 100),
+    ]
+    lfts = [('ALT', 'ALT'), ('ALP', 'ALP'), ('Alb', 'Albumin'), ('Bil', 'Bilirubin')]
+
+    def fmt_p(p):
+        if pd.isna(p):
+            return ''
+        if p < 0.001:
+            return '<0.001'
+        return f'{p:.3f}'
+
+    def per_subject(d, visit, parameter):
+        sel = d[(d['study'] == visit) & (d['parameter'] == parameter)]
+        return pd.to_numeric(sel['value'], errors='coerce').groupby(
+            sel['subject']).mean()
+
+    def effect_of(control, treatment):
+        # Effect per subject in %, for subjects with both values
+        both = pd.concat([control, treatment], axis=1, join='inner').dropna()
+        return 100 * (both.iloc[:, 1] - both.iloc[:, 0]) / both.iloc[:, 0]
+
+    def p_overall(data):
+        """data: {drug: array of per-subject effects in %}."""
+        if any(len(e) < 2 for e in data.values()):
+            return float('nan')
+        try:
+            if test == 'anova':
+                return stats.f_oneway(*data.values()).pvalue
+            if test == 'kruskal':
+                return stats.kruskal(*data.values()).pvalue
+            
+            df = pd.concat(
+                [pd.DataFrame({'effect': e, 'drug': d}) for d, e in data.items()])
+            return pg.welch_anova(data=df, dv='effect',
+                                  between='drug')['p_unc'].iloc[0]
+        except ValueError:
+            # e.g. all values identical
+            return float('nan')
+
+    def p_pair(a, b):
+        if len(a) < 2 or len(b) < 2:
+            return float('nan')
+        try:
+            if test == 'kruskal':
+                return stats.mannwhitneyu(a, b, alternative='two-sided').pvalue
+            return stats.ttest_ind(a, b, equal_var=(test == 'anova')).pvalue
+        except ValueError:
+            return float('nan')
+
+    def holm(pvals):
+        """Holm-adjusted p-values; NaNs are left out of the correction."""
+        p = np.asarray(pvals, dtype=float)
+        adj = np.full_like(p, np.nan)
+        valid = np.where(~np.isnan(p))[0]
+        m = len(valid)
+        if m == 0:
+            return adj
+        order = valid[np.argsort(p[valid])]
+        running = 0.0
+        for rank, i in enumerate(order):
+            running = max(running, (m - rank) * p[i])
+            adj[i] = min(1.0, running)
+        return adj
+
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+
+    effects = {}  # parameter label -> {drug: Series of per-subject effects}
+    units = {}    # LFT label -> units (taken from the first file that has them)
+
+    for drug, study in groups.items():
+        # Gadoxetate measures, from the human csv
+        human = human_all.xs(study, level='study')
+        for label, c_col, t_col, scale in measures:
+            control = scale * human[c_col].astype(float)
+            treatment = scale * human[t_col].astype(float)
+            effects.setdefault(label, {})[drug] = effect_of(control, treatment)
+
+        # Liver function tests, from the dmr file
+        file = dc.fetch(study)
+        d = pydmr.read(file, 'pandas')['pars']
+        info = pydmr.read(file)['data']
+
+        def units_of(par):
+            for key in (par, f'{par}(0)', f'{par}(1)'):
+                if key in info:
+                    return info[key][1]
+            return ''
+
+        for par, label in lfts:
+            pre = per_subject(d, 'drug', f'{par}(0)')
+            post = per_subject(d, 'drug', f'{par}(1)')
+            effects.setdefault(label, {})[drug] = effect_of(pre, post)
+            if not units.get(label):
+                units[label] = units_of(par)
+
+    rows = []
+    for label, by_drug in effects.items():
+        data = {drug: e.dropna().to_numpy() for drug, e in by_drug.items()}
+        name = f'{label} ({units[label]})' if units.get(label) else label
+
+        raw = [p_pair(data[a], data[b]) for a, b in pairs]
+        adjusted = holm(raw) if correction == 'holm' else raw
+
+        row = {'parameter': name, 'p-value': fmt_p(p_overall(data))}
+        for pair_label, p in zip(pair_labels, adjusted):
+            row[pair_label] = fmt_p(p)
+        rows.append(row)
+
+    table = pd.DataFrame(rows, columns=['parameter', 'p-value'] + pair_labels)
+
+    folder = os.path.dirname(outfile)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    table.to_csv(outfile, index=False, encoding='utf-8-sig')
+    return table
 
 
 def controls_all_results_combined(human_csv, outfile, sig=2):
@@ -333,7 +497,141 @@ def controls_visit_comparison(outfile, sig=2):
     return table
 
 
-def controls_summary(outfile, sig=2, test='anova'):
+
+
+def controls_summary(human_csv, outfile, sig=2, test='anova'):
+    """Demographics, baseline LFTs, and baseline gadoxetate metrics of the three healthy control groups.
+
+    test : 'anova' (one-way ANOVA on the means) or 'kruskal' (rank-based).
+    """
+    if test not in ('anova', 'kruskal'):
+        raise ValueError("test must be 'anova' or 'kruskal'")
+
+    groups = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+
+    # (label, baseline/control column in human_csv, scale)
+    baseline_measures = [
+        ('k_e2h (mL/min/100cm3)', 'k_1_e2h', 6000),
+        ('k_h2b (mL/min/100cm3)', 'k_1_h2b', 6000),
+        ('AUC (mM*sec)', 'AUCC_1', 1000),
+        ('RE (%)', 'RE_1', 100),
+    ]
+
+    def fmt(x):
+        # Round to `sig` significant figures, then write out without exponent
+        return format(Decimal(f'{x:.{sig}g}'), 'f')
+
+    def fmt_p(p):
+        if pd.isna(p):
+            return ''
+        if p < 0.001:
+            return '<0.001'
+        return f'{p:.3f}'
+
+    def summarise(vals):
+        vals = pd.Series(vals).dropna()
+        if len(vals) == 0:
+            return ''
+        return f'{fmt(vals.mean())} ({fmt(vals.std())})'
+
+    def p_groups(samples):
+        """Test whether the group means/distributions differ (needs >= 2 groups with n >= 2)."""
+        cleaned = [pd.Series(s).dropna().astype(float) for s in samples]
+        cleaned = [s for s in cleaned if len(s) >= 2]
+        if len(cleaned) < 2:
+            return float('nan')
+        if test == 'kruskal':
+            return stats.kruskal(*cleaned).pvalue
+        return stats.f_oneway(*cleaned).pvalue
+
+    # Load each healthy study separately
+    pars, infos = {}, {}
+    for name, study in groups.items():
+        file = dc.fetch(study)
+        pars[name] = pydmr.read(file, 'pandas')['pars']
+        infos[name] = pydmr.read(file)['data']
+
+    def units_of(par):
+        for info in infos.values():
+            for key in (par, f'{par}(0)'):
+                if key in info:
+                    return info[key][1]
+        return ''
+
+    def per_subject(name, parameter, scl=1):
+        d = pars[name]
+        return scl * (
+            d.loc[d['parameter'] == parameter]
+            .groupby('subject')['value']
+            .mean()
+            .astype(float)
+        )
+
+    def new_row(label, samples):
+        row = {'parameter': label}
+        for name, s in samples.items():
+            row[name] = summarise(s)
+        row['p'] = fmt_p(p_groups(list(samples.values())))
+        return row
+
+    rows = []
+
+    # Count: number of subjects per group
+    n_row = {'parameter': 'n'}
+    for name in groups:
+        n_row[name] = pars[name]['subject'].nunique()
+    n_row['p'] = '-'
+    rows.append(n_row)
+
+    # Demographics
+    def add_demographic(par, label, scl=1, unit=None):
+        samples = {name: per_subject(name, par, scl) for name in groups}
+        unit = units_of(par) if unit is None else unit
+        rows.append(new_row(f'{label} ({unit})', samples))
+
+    add_demographic('Age', 'Age')
+    add_demographic('Sex', 'Male', 100, '%')
+    add_demographic('BMI', 'BMI')
+    add_demographic('Weight', 'Weight')
+    add_demographic('eGFR', 'eGFR')
+
+    # Liver function tests (baseline value, parameter(0))
+    def add_lft(par, label):
+        samples = {name: per_subject(name, f'{par}(0)') for name in groups}
+        rows.append(new_row(f'{label} ({units_of(par)})', samples))
+
+    add_lft('ALT', 'ALT')
+    add_lft('ALP', 'ALP')
+    add_lft('Alb', 'Albumin')
+    add_lft('Bil', 'Bilirubin')
+
+    # Baseline / control gadoxetate metrics from human_csv
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+    humans = {
+        name: human_all.xs(study, level='study')
+        for name, study in groups.items()
+    }
+
+    for label, col, scale in baseline_measures:
+        samples = {
+            name: (scale * humans[name][col].astype(float)).groupby(level=0).mean()
+            for name in groups
+        }
+        rows.append(new_row(label, samples))
+
+    table = pd.DataFrame(rows, columns=['parameter', *groups, 'p'])
+
+    folder = os.path.dirname(outfile)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    table.to_csv(outfile, index=False, encoding='utf-8-sig')
+    return table
+
+def _controls_summary(outfile, sig=2, test='anova'):
     """Demographics and LFTs of the three healthy control groups.
 
     test : 'anova' (one-way ANOVA on the means) or 'kruskal' (rank-based).

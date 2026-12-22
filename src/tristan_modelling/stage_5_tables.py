@@ -3,7 +3,7 @@ import logging
 
 from miblab.pipe import run_stage
 
-from tristan_human_modelling.utils import tables
+from tristan_modelling.utils import tables
 
 PIPELINE = 'human_modelling'
 
@@ -14,16 +14,19 @@ def run(build, logfile):
     dir_results = os.path.join(build, 'human_modelling', 'stage_3_concatenate')
 
     dir_scans = 'scans_2'
+    csv_file = os.path.join(dir_results, dir_scans, 'all_results_vals_wide.csv')
+
     table_file = os.path.join(dir_output, dir_scans, 'controls_summary.csv')
-    tables.controls_summary(table_file)
+    tables.controls_summary(csv_file, table_file)
 
     table_file = os.path.join(dir_output, dir_scans, 'controls_visit_comparison.csv')
     tables.controls_visit_comparison(table_file)
 
-    csv_file = os.path.join(dir_results, dir_scans, 'all_results_vals_wide.csv')
-
     table_file = os.path.join(dir_output, dir_scans, 'controls_all_results_combined.csv')
     tables.controls_all_results_combined(csv_file, table_file)
+
+    table_file = os.path.join(dir_output, dir_scans, 'controls_drug_comparison.csv')
+    tables.controls_drug_comparison(csv_file, table_file, test='welch', correction=None)
 
     table_file = os.path.join(dir_output, dir_scans, 'controls_all_results.csv')
     tables.controls_all_results(table_file)

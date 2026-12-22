@@ -1,4 +1,5 @@
 import os
+import itertools
 import numpy as np
 import matplotlib
 matplotlib.use('Agg')  # Use the non-interactive backend for generating figures
@@ -14,6 +15,8 @@ from matplotlib.patches import Rectangle
 from matplotlib.patches import Rectangle
 from scipy.cluster import hierarchy
 from scipy.spatial.distance import squareform
+
+
 
 
 sym = {
@@ -252,8 +255,134 @@ def diurnal_k_combined(datafile, output_file, figpath, study, ylim=[60,60]):
     plt.savefig(fname=plot_file)
     plt.close()
 
-
 def diurnal_k_all_drugs(human_csv, dir_output, figpath):
+    """Diurnal k_e2h for three drugs, transposed (top: control, bottom: treatment).
+
+    ylim_treatment : dict, drug -> upper y-limit of the treatment panel,
+        e.g. {'Rifampicin': 3, 'Cyclosporine': 30, 'Metformin': 60}.
+        Drugs not in the dict use ylim_control.
+    """
+    ylim_control = 60
+    ylim_treatment = {'Rifampicin': 3, 'Cyclosporine': 30, 'Metformin': 60}
+
+    groups = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Cyclosporine': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    drug_names = list(groups.keys())
+    ncols = len(drug_names)
+
+    fontsize = 10
+    titlesize = 12
+    markersize = 6
+
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+
+    fig, axes = plt.subplots(2, ncols, figsize=(4.2 * ncols, 7.2), squeeze=False)
+    fig.subplots_adjust(
+        left=0.08,
+        right=0.98,
+        bottom=0.10,
+        top=0.92,
+        wspace=0.28,
+        hspace=0.38,
+    )
+
+    visit_meta = [
+        (0, '1', 'Control', lambda drug: ylim_control),
+        (1, '2', 'Treatment', lambda drug: ylim_treatment.get(drug, ylim_control)),
+    ]
+
+    for c, drug in enumerate(drug_names):
+        study = groups[drug]
+        human = human_all.xs(study, level='study')
+        rois_all = pydmr.read(dc.fetch(study), format='nest')['rois']
+
+        diffs = {'1': [], '2': []}   # kf - ki (plotted units)
+        rates = {'1': [], '2': []}   # (kf - ki) / duration, per hour
+
+        # Configure top (Control) and bottom (Treatment) axes for this drug
+        ax_by_visit = {}
+        for r, visit, name, lim_fn in visit_meta:
+            a = axes[r, c]
+            ax_by_visit[visit] = a
+            a.set_title(f'{drug} - {name}', fontsize=titlesize)
+            a.set_xlabel('Time of day (hrs)', fontsize=fontsize)
+            if c == 0:
+                a.set_ylabel('k_e2h (mL/min/100mL)', fontsize=fontsize)
+            a.set_ylim(0, lim_fn(drug))
+            a.tick_params(axis='x', labelsize=fontsize)
+            a.tick_params(axis='y', labelsize=fontsize)
+
+        subjects = sorted(s for s in human.index if s in rois_all)
+        for i, s in enumerate(subjects):
+            # Skip subjects without time-varying parameters (one scan protocol)
+            cols = [f'{p}_{v}_e2h' for p in ('ki', 'kf') for v in ('1', '2')]
+            if human.loc[s, cols].isna().any():
+                continue
+
+            # Simulated duration for the subject
+            rois = rois_all[s]
+            time_2_control = rois['control']['time_2'] - rois['control']['time_1'][0]
+            time_2_drug = rois['drug']['time_2'] - rois['drug']['time_1'][0]
+            tmax = [max(time_2_control), max(time_2_drug)]
+
+            for visit in ('1', '2'):
+                t0 = rois['control']['time_1'][0] if visit == '1' else rois['drug']['time_1'][0]
+                tm = tmax[0] if visit == '1' else tmax[1]
+                t = np.arange(t0, t0 + tm, 1)
+
+                ki_e2h = human.loc[s, f'ki_{visit}_e2h']
+                kf_e2h = human.loc[s, f'kf_{visit}_e2h']
+                khe = np.interp(t, [t[0], t[-1]], [ki_e2h, kf_e2h])
+
+                dk = 6000 * (kf_e2h - ki_e2h)
+                hours = (t[-1] - t[0]) / 3600
+                diffs[visit].append(dk)
+                rates[visit].append(dk / hours)
+
+                si = i / len(subjects)
+                ax_by_visit[visit].plot(
+                    t / 3600,
+                    khe * 6000,
+                    '-',
+                    label=s,
+                    marker='o',
+                    markevery=[0, len(t) - 1],
+                    markersize=markersize,
+                    color=color(si),
+                )
+
+        # Rate of change and p-value for the mean change (kf - ki)
+        for visit in ('1', '2'):
+            d = np.array(diffs[visit], dtype=float)
+            rt = np.array(rates[visit], dtype=float)
+            ok = ~np.isnan(d) & ~np.isnan(rt)
+            d, rt = d[ok], rt[ok]
+            if len(d) < 2:
+                continue
+            p = stats.ttest_1samp(d, 0).pvalue
+            ptxt = 'p < 0.001' if p < 0.001 else f'p = {p:.3f}'
+            se = rt.std(ddof=1) / np.sqrt(len(rt))
+            rtxt = f'{rt.mean():.2f} ({1.96 * se:.2f}) mL/min/100cm3/hr'
+            a = ax_by_visit[visit]
+            a.text(
+                0.04,
+                0.96,
+                f'{rtxt}\n{ptxt}',
+                transform=a.transAxes,
+                ha='left',
+                va='top',
+                fontsize=8,
+            )
+
+    plot_file = os.path.join(dir_output, figpath)
+    os.makedirs(dir_output, exist_ok=True)
+    plt.savefig(fname=plot_file, bbox_inches='tight')
+    plt.close()
+
+def _diurnal_k_all_drugs(human_csv, dir_output, figpath):
     """Diurnal k_e2h for three drugs, one row per drug (control | treatment).
 
     ylim_treatment : dict, drug -> upper y-limit of the treatment panel,
@@ -2157,6 +2286,572 @@ def uptake_vs_excretion_scatter(human_csv, outputdir, filename):
     os.makedirs(outputdir, exist_ok=True)
     plt.savefig(os.path.join(outputdir, filename), dpi=150)
     plt.close()
+
+
+
+
+
+
+def _format_p(p):
+    if pd.isna(p):
+        return 'p = n/a'
+    return 'p < 0.001' if p < 0.001 else f'p = {p:.3f}'
+
+
+def _holm(pvals):
+    """Holm-adjusted p-values; NaNs are left out of the correction."""
+    p = np.asarray(pvals, dtype=float)
+    adj = np.full_like(p, np.nan)
+    valid = np.where(~np.isnan(p))[0]
+    m = len(valid)
+    if m == 0:
+        return adj
+    order = valid[np.argsort(p[valid])]
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, (m - rank) * p[i])
+        adj[i] = min(1.0, running)
+    return adj
+
+
+def _overall_test(arrays_by_drug, test='anova'):
+    """Return (label, p_value) for testing differences across drug groups."""
+    arrays = [np.asarray(v, dtype=float) for v in arrays_by_drug.values()]
+    if any(len(a) < 2 for a in arrays):
+        return ('ANOVA', np.nan)
+
+    try:
+        if test == 'kruskal':
+            return ('Kruskal', stats.kruskal(*arrays).pvalue)
+        if test == 'welch':
+            try:
+                import pingouin as pg
+                df = pd.concat(
+                    [
+                        pd.DataFrame({'effect': v, 'drug': d})
+                        for d, v in arrays_by_drug.items()
+                    ],
+                    ignore_index=True,
+                )
+                p = pg.welch_anova(data=df, dv='effect', between='drug')['p_unc'].iloc[0]
+                return ('Welch ANOVA', float(p))
+            except ImportError:
+                return ('ANOVA', stats.f_oneway(*arrays).pvalue)
+        return ('ANOVA', stats.f_oneway(*arrays).pvalue)
+    except ValueError:
+        return ('ANOVA', np.nan)
+
+
+def k_rel_effect_box_panel(
+    human_csv,
+    outputdir,
+    filename,
+    test='anova',
+    correction='holm',
+    figsize_per_panel=4.4,
+    height=5.6,
+    sharey=True,
+):
+    """Build a 1x2 panel of relative effect sizes (post - pre) / pre in % for k_e2h and k_h2b."""
+    if test not in ('welch', 'anova', 'kruskal'):
+        raise ValueError("test must be 'welch', 'anova' or 'kruskal'")
+    if correction not in ('holm', None):
+        raise ValueError("correction must be 'holm' or None")
+
+    groups = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    drug_names = list(groups.keys())
+    pairs = list(itertools.combinations(range(len(drug_names)), 2))
+
+    # (label, control/pre column, treatment/post column, scale)
+    measures = [
+        ('Hepatocellular uptake (k_e2h)', 'k_1_e2h', 'ki_2_e2h', 6000),
+        ('Bilary excretion (k_h2b)', 'k_1_h2b', 'k_2_h2b', 6000),
+    ]
+
+    def effect_of(pre, post):
+        both = pd.concat([pre, post], axis=1, join='inner').dropna()
+        return 100.0 * (both.iloc[:, 1] - both.iloc[:, 0]) / both.iloc[:, 0]
+
+    def p_pair(a, b):
+        if len(a) < 2 or len(b) < 2:
+            return np.nan
+        try:
+            if test == 'kruskal':
+                return stats.mannwhitneyu(a, b, alternative='two-sided').pvalue
+            return stats.ttest_ind(a, b, equal_var=(test == 'anova')).pvalue
+        except ValueError:
+            return np.nan
+
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+
+    panel_effects = {}   # title -> {drug: Series of % relative effects}
+    panel_colors = {}    # title -> {drug: {subject: rgba}}
+    panel_p_pairs = {}   # title -> adjusted/raw pairwise p-values
+    panel_overall = {}   # title -> (test_label, p_value)
+    all_vals = []
+
+    for label, pre_col, post_col, scale in measures:
+        by_drug = {}
+        colors_by_drug = {}
+
+        for drug, study in groups.items():
+            human = human_all.xs(study, level='study')
+            pre = scale * human[pre_col].astype(float)
+            post = scale * human[post_col].astype(float)
+            eff = effect_of(pre, post).dropna()
+            by_drug[drug] = eff
+
+            subjects = sorted(eff.index.unique())
+            cmap = plt.cm.tab20 if len(subjects) > 10 else plt.cm.tab10
+            colors_by_drug[drug] = {
+                s: cmap(k % cmap.N) for k, s in enumerate(subjects)
+            }
+
+            if len(eff) > 0:
+                all_vals.append(eff.values)
+
+        panel_effects[label] = by_drug
+        panel_colors[label] = colors_by_drug
+
+        arrays_by_drug = {d: by_drug[d].to_numpy() for d in drug_names}
+        panel_overall[label] = _overall_test(arrays_by_drug, test=test)
+
+        raw_p = [
+            p_pair(arrays_by_drug[drug_names[i]], arrays_by_drug[drug_names[j]])
+            for i, j in pairs
+        ]
+        panel_p_pairs[label] = _holm(raw_p) if correction == 'holm' else raw_p
+
+    if not all_vals:
+        raise ValueError("No valid relative effect values to plot.")
+
+    concat_vals = np.concatenate(all_vals)
+    global_ymin, global_ymax = float(np.nanmin(concat_vals)), float(np.nanmax(concat_vals))
+
+    n_panels = len(measures)
+    fig, axes = plt.subplots(
+        1,
+        n_panels,
+        sharey=sharey,
+        figsize=(figsize_per_panel * n_panels + 0.8, height),
+    )
+    if n_panels == 1:
+        axes = [axes]
+
+    rng = np.random.default_rng(0)
+
+    for ax, (label, _, _, _) in zip(axes, measures):
+        by_drug = panel_effects[label]
+        positions = np.arange(len(drug_names))
+
+        if sharey:
+            ymin, ymax = global_ymin, global_ymax
+        else:
+            vals_list = [by_drug[d].values for d in drug_names if len(by_drug[d]) > 0]
+            if vals_list:
+                pv = np.concatenate(vals_list)
+                ymin, ymax = float(np.nanmin(pv)), float(np.nanmax(pv))
+            else:
+                ymin, ymax = -100.0, 100.0
+
+        y_floor = min(ymin, -100.0)
+        data_span = max(ymax - y_floor, 1.0)
+        bracket_base = ymax + 0.08 * data_span
+        bracket_step = 0.12 * data_span
+        tick_h = 0.025 * data_span
+        top_bracket = bracket_base + (len(pairs) - 1) * bracket_step
+
+        for d_idx, drug in enumerate(drug_names):
+            vals = by_drug[drug]
+            if len(vals) == 0:
+                continue
+
+            ax.boxplot(
+                vals.values,
+                positions=[d_idx],
+                widths=0.5,
+                showfliers=False,
+                medianprops=dict(color='black'),
+            )
+
+            jitter_x = d_idx + rng.uniform(-0.12, 0.12, len(vals))
+            colors = [panel_colors[label][drug][s] for s in vals.index]
+            ax.scatter(
+                jitter_x,
+                vals.values,
+                color=colors,
+                s=40,
+                zorder=3,
+                edgecolor='white',
+                linewidth=0.5,
+            )
+
+            # One-sample t-test against 0 below each box plot
+            p0 = stats.ttest_1samp(vals.values, 0.0).pvalue
+            ax.text(
+                d_idx,
+                y_floor - 0.04 * data_span,
+                _format_p(p0),
+                ha='center',
+                va='top',
+                fontsize=9,
+            )
+
+        # Pairwise brackets above the box plots
+        for k, ((i, j), p_val) in enumerate(zip(pairs, panel_p_pairs[label])):
+            y_br = bracket_base + k * bracket_step
+            ax.plot(
+                [i, i, j, j],
+                [y_br - tick_h, y_br, y_br, y_br - tick_h],
+                color='black',
+                lw=0.8,
+                clip_on=False,
+            )
+            ax.text(
+                0.5 * (i + j),
+                y_br + 0.4 * tick_h,
+                _format_p(p_val),
+                ha='center',
+                va='bottom',
+                fontsize=8.5,
+            )
+
+        # Overall across-drug test above the pairwise brackets
+        overall_label, p_overall = panel_overall[label]
+        y_overall = top_bracket + 0.11 * data_span
+        ax.text(
+            0.5 * (len(drug_names) - 1),
+            y_overall,
+            f'{overall_label}: {_format_p(p_overall)}',
+            ha='center',
+            va='bottom',
+            fontsize=9,
+            fontweight='bold',
+        )
+
+        ax.axhline(0, color='gray', lw=0.8, ls='--')
+        ax.axhline(-100, color='gray', lw=0.8, ls='--')
+        ax.set_xticks(positions)
+        ax.set_xticklabels(drug_names)
+        ax.set_xlim(-0.6, len(drug_names) - 0.4)
+        ax.set_ylim(y_floor - 0.14 * data_span, y_overall + 0.08 * data_span)
+        ax.set_title(label, fontweight='bold', pad=14)
+
+    axes[0].set_ylabel('Effect size (%)')
+
+    fig.tight_layout()
+    os.makedirs(outputdir, exist_ok=True)
+    plt.savefig(os.path.join(outputdir, filename), dpi=150, bbox_inches='tight')
+    plt.close(fig)
+
+
+def _format_p(p):
+    if pd.isna(p):
+        return 'p = n/a'
+    return 'p < 0.001' if p < 0.001 else f'p = {p:.3f}'
+
+
+def _holm(pvals):
+    """Holm-adjusted p-values; NaNs are left out of the correction."""
+    p = np.asarray(pvals, dtype=float)
+    adj = np.full_like(p, np.nan)
+    valid = np.where(~np.isnan(p))[0]
+    m = len(valid)
+    if m == 0:
+        return adj
+    order = valid[np.argsort(p[valid])]
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, (m - rank) * p[i])
+        adj[i] = min(1.0, running)
+    return adj
+
+
+def k_tstat_box_panel(
+    human_csv,
+    outputdir,
+    filename,
+    test='welch',
+    correction=None,
+    ncols=4,
+    figsize_per_panel=3.9,
+    height_per_row=5.0,
+    sharey=False,
+):
+    """Build a panel of SE-normalised (mean = t-statistic) box plots for MRI & LFTs."""
+    if test not in ('welch', 'anova', 'kruskal'):
+        raise ValueError("test must be 'welch', 'anova' or 'kruskal'")
+    if correction not in ('holm', None):
+        raise ValueError("correction must be 'holm' or None")
+
+    groups = {
+        'Rifampicin': 'tristan_humans_healthy_rifampicin',
+        'Ciclosporin': 'tristan_humans_healthy_ciclosporin',
+        'Metformin': 'tristan_humans_healthy_metformin',
+    }
+    drug_names = list(groups.keys())
+    pairs = list(itertools.combinations(range(len(drug_names)), 2))
+
+    # (label, control column, treatment column, scale)
+    measures = [
+        ('k_e2h (mL/min/100cm3)', 'k_1_e2h', 'ki_2_e2h', 6000),
+        ('k_h2b (mL/min/100cm3)', 'k_1_h2b', 'k_2_h2b', 6000),
+        ('AUC (mM*sec)', 'AUCC_1', 'AUCC_2', 1000),
+        ('RE (%)', 'RE_1', 'RE_2', 100),
+    ]
+    lfts = [('ALT', 'ALT'), ('ALP', 'ALP'), ('Alb', 'Albumin'), ('Bil', 'Bilirubin')]
+
+    def per_subject(d, visit, parameter):
+        sel = d[(d['study'] == visit) & (d['parameter'] == parameter)]
+        return (
+            pd.to_numeric(sel['value'], errors='coerce')
+            .groupby(sel['subject'])
+            .mean()
+        )
+
+    # def effect_of(control, treatment):
+    #     both = pd.concat([control, treatment], axis=1, join='inner').dropna()
+    #     return 100.0 * (both.iloc[:, 1] - both.iloc[:, 0]) / both.iloc[:, 0]
+
+    def effect_of(control, treatment):
+        both = pd.concat([control, treatment], axis=1, join='inner').dropna()
+        return both.iloc[:, 1] - both.iloc[:, 0]
+
+    def p_pair(a, b):
+        if len(a) < 2 or len(b) < 2:
+            return np.nan
+        try:
+            if test == 'kruskal':
+                return stats.mannwhitneyu(a, b, alternative='two-sided').pvalue
+            return stats.ttest_ind(a, b, equal_var=(test == 'anova')).pvalue
+        except ValueError:
+            return np.nan
+
+    human_all = pd.read_csv(human_csv, index_col=['subject', 'study'])
+
+    raw_effects = {}   # param_label -> {drug: Series of % effects}
+    units = {}         # LFT label -> units
+
+    for drug, study in groups.items():
+        # 1. MRI measures from human_csv
+        human = human_all.xs(study, level='study')
+        for label, c_col, t_col, scale in measures:
+            control = scale * human[c_col].astype(float)
+            treatment = scale * human[t_col].astype(float)
+            raw_effects.setdefault(label, {})[drug] = effect_of(control, treatment)
+
+        # 2. LFTs from dmr file
+        file = dc.fetch(study)
+        d = pydmr.read(file, 'pandas')['pars']
+        info = pydmr.read(file)['data']
+
+        def units_of(par):
+            for key in (par, f'{par}(0)', f'{par}(1)'):
+                if key in info:
+                    return info[key][1]
+            return ''
+
+        for par, label in lfts:
+            pre = per_subject(d, 'drug', f'{par}(0)')
+            post = per_subject(d, 'drug', f'{par}(1)')
+            raw_effects.setdefault(label, {})[drug] = effect_of(pre, post)
+            if not units.get(label):
+                units[label] = units_of(par)
+
+    # Assemble ordered panel metadata (MRI + LFT with units)
+    panel_order = []
+    panel_norm = {}     # panel_title -> {drug: Series of SE-normalised effects}
+    panel_colors = {}   # panel_title -> {drug: {subject: rgba}}
+    panel_p_pairs = {}  # panel_title -> list of adjusted/raw pairwise p-values
+    all_vals = []
+
+    for label, _, _, _ in measures:
+        title = label
+        panel_order.append(title)
+        by_drug = raw_effects[label]
+        panel_norm[title] = {}
+        panel_colors[title] = {}
+
+        for drug in drug_names:
+            eff = by_drug[drug].dropna()
+            subjects = sorted(eff.index.unique())
+            cmap = plt.cm.tab20 if len(subjects) > 10 else plt.cm.tab10
+            panel_colors[title][drug] = {
+                s: cmap(k % cmap.N) for k, s in enumerate(subjects)
+            }
+
+            n = len(eff)
+            if n >= 2:
+                se = eff.std(ddof=1) / np.sqrt(n)
+                norm = eff / se if se > 0 else eff * np.nan
+            else:
+                norm = eff * np.nan
+            panel_norm[title][drug] = norm
+            if len(norm.dropna()) > 0:
+                all_vals.append(norm.dropna().values)
+
+        raw_p = [
+            p_pair(
+                by_drug[drug_names[i]].dropna().to_numpy(),
+                by_drug[drug_names[j]].dropna().to_numpy(),
+            )
+            for i, j in pairs
+        ]
+        panel_p_pairs[title] = _holm(raw_p) if correction == 'holm' else raw_p
+
+    for par, label in lfts:
+        title = f'{label} ({units[label]})' if units.get(label) else label
+        panel_order.append(title)
+        by_drug = raw_effects[label]
+        panel_norm[title] = {}
+        panel_colors[title] = {}
+
+        for drug in drug_names:
+            eff = by_drug[drug].dropna()
+            subjects = sorted(eff.index.unique())
+            cmap = plt.cm.tab20 if len(subjects) > 10 else plt.cm.tab10
+            panel_colors[title][drug] = {
+                s: cmap(k % cmap.N) for k, s in enumerate(subjects)
+            }
+
+            n = len(eff)
+            if n >= 2:
+                se = eff.std(ddof=1) / np.sqrt(n)
+                norm = eff / se if se > 0 else eff * np.nan
+            else:
+                norm = eff * np.nan
+            panel_norm[title][drug] = norm
+            if len(norm.dropna()) > 0:
+                all_vals.append(norm.dropna().values)
+
+        raw_p = [
+            p_pair(
+                by_drug[drug_names[i]].dropna().to_numpy(),
+                by_drug[drug_names[j]].dropna().to_numpy(),
+            )
+            for i, j in pairs
+        ]
+        panel_p_pairs[title] = _holm(raw_p) if correction == 'holm' else raw_p
+
+    if not all_vals:
+        raise ValueError("No valid SE-normalised values to plot.")
+
+    concat_vals = np.concatenate(all_vals)
+    global_ymin, global_ymax = float(np.nanmin(concat_vals)), float(np.nanmax(concat_vals))
+
+    n_panels = len(panel_order)
+    nrows = int(np.ceil(n_panels / ncols))
+    fig, axes = plt.subplots(
+        nrows,
+        ncols,
+        sharey=sharey,
+        figsize=(figsize_per_panel * ncols + 0.8, height_per_row * nrows),
+    )
+    axes_flat = np.atleast_1d(axes).ravel()
+    rng = np.random.default_rng(0)
+
+    for idx_ax, title in enumerate(panel_order):
+        ax = axes_flat[idx_ax]
+        by_norm = panel_norm[title]
+        positions = np.arange(len(drug_names))
+
+        if sharey:
+            ymin, ymax = global_ymin, global_ymax
+        else:
+            vals_list = [
+                by_norm[d].dropna().values
+                for d in drug_names
+                if len(by_norm[d].dropna()) > 0
+            ]
+            if vals_list:
+                pv = np.concatenate(vals_list)
+                ymin, ymax = float(np.nanmin(pv)), float(np.nanmax(pv))
+            else:
+                ymin, ymax = -1.0, 1.0
+
+        y_floor = min(ymin, 0.0)
+        data_span = max(ymax - y_floor, 1.0)
+        bracket_base = ymax + 0.08 * data_span
+        bracket_step = 0.12 * data_span
+        tick_h = 0.025 * data_span
+        top_bracket = bracket_base + (len(pairs) - 1) * bracket_step
+
+        for d_idx, drug in enumerate(drug_names):
+            vals = by_norm[drug].dropna()
+            if len(vals) == 0:
+                continue
+
+            ax.boxplot(
+                vals.values,
+                positions=[d_idx],
+                widths=0.5,
+                showfliers=False,
+                medianprops=dict(color='black'),
+            )
+
+            jitter_x = d_idx + rng.uniform(-0.12, 0.12, len(vals))
+            colors = [panel_colors[title][drug][s] for s in vals.index]
+            ax.scatter(
+                jitter_x,
+                vals.values,
+                color=colors,
+                s=35,
+                zorder=3,
+                edgecolor='white',
+                linewidth=0.5,
+            )
+
+            # One-sample t-test against 0 below each box plot
+            p0 = stats.ttest_1samp(vals.values, 0.0).pvalue
+            ax.text(
+                d_idx,
+                y_floor - 0.05 * data_span,
+                _format_p(p0),
+                ha='center',
+                va='top',
+                fontsize=8.5,
+            )
+
+        # Pairwise brackets above the box plots
+        for k, ((i, j), p_val) in enumerate(zip(pairs, panel_p_pairs[title])):
+            y_br = bracket_base + k * bracket_step
+            ax.plot(
+                [i, i, j, j],
+                [y_br - tick_h, y_br, y_br, y_br - tick_h],
+                color='black',
+                lw=0.8,
+                clip_on=False,
+            )
+            ax.text(
+                0.5 * (i + j),
+                y_br + 0.4 * tick_h,
+                _format_p(p_val),
+                ha='center',
+                va='bottom',
+                fontsize=8,
+            )
+
+        ax.axhline(0, color='gray', lw=0.8, ls='--')
+        ax.set_xticks(positions)
+        ax.set_xticklabels(drug_names, rotation=15, ha='right')
+        ax.set_xlim(-0.6, len(drug_names) - 0.4)
+        ax.set_ylim(y_floor - 0.16 * data_span, top_bracket + 0.12 * data_span)
+        ax.set_title(title, fontweight='bold', pad=14)
+
+        if idx_ax % ncols == 0:
+            ax.set_ylabel('Effect / SE (t-statistic)')
+
+    for extra_ax in axes_flat[n_panels:]:
+        extra_ax.set_visible(False)
+
+    fig.tight_layout()
+    os.makedirs(outputdir, exist_ok=True)
+    plt.savefig(os.path.join(outputdir, filename), dpi=150, bbox_inches='tight')
+    plt.close(fig)
 
 
 def k_combined_figure(human_csv, outputdir, filename):

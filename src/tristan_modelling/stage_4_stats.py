@@ -4,7 +4,7 @@ import logging
 
 from miblab.pipe import run_stage
 
-from tristan_human_modelling.utils import stats
+from tristan_modelling.utils import stats
 
 PIPELINE = 'human_modelling'
 

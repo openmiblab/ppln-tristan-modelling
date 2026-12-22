@@ -4,7 +4,7 @@ import logging
 import dcmri as dc
 
 from miblab.pipe import run_stage
-from tristan_human_modelling.utils import figs
+from tristan_modelling.utils import figs
 
 PIPELINE = 'human_modelling'
 
@@ -21,6 +21,8 @@ def run(build, logfile):
     figs.plot_traffic_light_humans_rats(human_csv, rat_csv, dir_output, 'traffic_light.png')
     figs.plot_traffic_light_humans_rats_short(human_csv, rat_csv, dir_output, 'traffic_light_reduced.png')
 
+    figs.k_rel_effect_box_panel(human_csv, dir_output, 'rates_comparison_of_drugs.png')
+    figs.k_tstat_box_panel(human_csv, dir_output, 'comparison_of_drugs.png')
     figs.k_combined_figure(human_csv, dir_output, 'primary_outcomes.png')
     figs.k_before_after_lineplot(human_csv, dir_output, 'volunteers_before_vs_after_lineplots.png')
     figs.k_effects_boxplot_3studies(human_csv, dir_output, 'volunteers_uptake_vs_excretion_effects.png')

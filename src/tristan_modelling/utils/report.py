@@ -40,8 +40,8 @@ def volunteer_study(
 
     doc.section('Figures', clearpage=True)
 
-    fig = os.path.join(resultspath, 'stage_6_figs', 'primary_outcomes.png')
-    caption = f"Drug effects in human volunteers"
+    fig = os.path.join(resultspath, 'stage_6_figs', 'rates_comparison_of_drugs.png')
+    caption = f"Comparison of drug effects in human volunteers"
     doc.figure(fig, caption=caption)
 
     doc.clearpage()
@@ -49,14 +49,6 @@ def volunteer_study(
     fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_effects_correlations.png')
     caption = f"Gadoxetate uptake, concentration or signal enhancement do not predict gadoxetate excretion"
     doc.figure(fig, caption=caption)
-
-    # fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_effects_heatmap.png')
-    # caption = f"Gadoxetate uptake, concentration or signal enhancement do not predict gadoxetate excretion"
-    # doc.figure(fig, caption=caption)
-
-    # fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_reference_effects_scatter_best_lft.png')
-    # caption = f"LFTs does not predict gadoxetate uptake or excretion"
-    # doc.figure(fig, caption=caption)
 
     doc.clearpage()
 
@@ -83,6 +75,14 @@ def volunteer_study(
     doc.table(file, caption=caption, align='l')
 
     doc.section('Figures', clearpage=True)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'primary_outcomes.png')
+    caption = f"Drug effects in human volunteers"
+    doc.figure(fig, caption=caption)
+
+    fig = os.path.join(resultspath, 'stage_6_figs', 'comparison_of_drugs.png')
+    caption = f"Comparison of drug effects in human volunteers"
+    doc.figure(fig, caption=caption)
 
     fig = os.path.join(resultspath, 'stage_6_figs', 'volunteers_reference_effects.png')
     caption = f"Drug effects in human volunteers: comparison to LFTs"

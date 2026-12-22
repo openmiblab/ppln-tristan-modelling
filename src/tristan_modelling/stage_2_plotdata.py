@@ -7,7 +7,7 @@ from joblib import Parallel, delayed
 import dcmri as dc
 from miblab.pipe import run_stage
 
-import tristan_human_modelling.utils.models as models
+import tristan_modelling.utils.models as models
 
 
 PIPELINE = 'human_modelling'

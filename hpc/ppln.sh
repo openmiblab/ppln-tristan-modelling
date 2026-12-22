@@ -25,7 +25,7 @@ module load Python/3.10.8-GCCcore-12.2.0 # essential to load latest GCC
 
 # Define path variables here
 ENV="/mnt/parscratch/users/$(whoami)/envs/tristan"
-CODE="/mnt/parscratch/users/$(whoami)/scripts/ppln-tristan-human_modelling/src/tristan_human_modelling"
+CODE="/mnt/parscratch/users/$(whoami)/scripts/ppln-tristan-human_modelling/src/tristan_modelling"
 BUILD="/mnt/parscratch/users/$(whoami)/data/tristan"
 ARCHIVE="login1:/shared/abdominal_imaging/Archive/tristan"
 

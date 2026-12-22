@@ -1,6 +1,6 @@
 from miblab import pipe
 
-import tristan_human_modelling as ppln
+import tristan_modelling as ppln
 
 
 def run(build, logfile):

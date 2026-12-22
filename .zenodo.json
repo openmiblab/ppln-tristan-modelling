@@ -1,7 +1,7 @@
 {
   "title": "Assessing drug-mediated inhibition of liver transporter function with MRI: A proof-of-concept study",
   "upload_type": "software",
-  "description": "See the README on GitHub: https://github.com/openmiblab/tristan-modelling",
+  "description": "<p>See the README on GitHub: <a href=\"https://github.com/openmiblab/tristan-modelling\">https://github.com/openmiblab/tristan-modelling</a></p><p>More information: <a href=\"https://miblab.org\">https://miblab.org</a></p>",
   "creators": [
     {
       "name": "Sourbron, Steven",
@@ -15,10 +15,10 @@
   "related_identifiers": [
     {
       "relation": "isSupplementTo",
-      "identifier": "https://github.com/openmiblab/tristan-modelling"
+      "identifier": "https://github.com/openmiblab/tristan-modelling",
+      "scheme": "url"
     }
   ],
-  "url": "https://miblab.org",
   "communities": [
     {
       "identifier": "miblab"
